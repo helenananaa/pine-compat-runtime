@@ -17,6 +17,8 @@ mod historical_dataset;
 pub use historical_dataset::HistoricalDataset;
 mod history_extension;
 pub use history_extension::{HISTORY_EXTENSION_UNSUPPORTED, history_extension_blocker};
+mod ordered_chart;
+pub use ordered_chart::ORDERED_CHART_INPUT_CONTRACT;
 pub(crate) mod hir_walk;
 pub(crate) mod history;
 pub(crate) mod id_store;

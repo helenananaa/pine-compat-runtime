@@ -17,6 +17,10 @@ pub const EXTERNAL_CLOSING_TICK_SCHEMA_VERSION: u32 = 1;
 pub const EXTERNAL_SIZING_SCHEMA_VERSION: u32 = 1;
 pub const EXTERNAL_ORDER_METADATA_SCHEMA_VERSION: u32 = 1;
 pub const EXTERNAL_WINDOW_FEEDBACK_SCHEMA_VERSION: u32 = 1;
+/// Batch external runs on charts ordered by ordinal; equal timestamps allowed.
+pub const EXTERNAL_ORDERED_CHART_SCHEMA_VERSION: u32 = 1;
+/// Streaming external sessions on charts ordered by ordinal.
+pub const EXTERNAL_CHART_EVENT_SCHEMA_VERSION: u32 = 1;
 
 /// Control state for historical windows discovered from actual observations.
 /// A required rebase invalidates the entire tentative execution, including
@@ -125,6 +129,7 @@ pub(crate) struct ExternalOpenBar {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ExternalExecution {
+    pub ordered_chart: bool,
     pub options: ExternalExecutionOptions,
     pub frames: Vec<ExternalAccountFrame>,
     pub passes: Option<Vec<Vec<ExternalPass>>>,
@@ -144,6 +149,26 @@ pub(crate) fn external_error(message: impl Into<String>) -> RuntimeError {
 }
 
 impl HistoricalRuntime<'_> {
+    /// Treat chart bars as ordinals whose source timestamps may repeat, for
+    /// event charts such as bricks or ranges. Successive bars may share a
+    /// timestamp, each bar accepts up to the per-bar observation limit, and
+    /// historical observations are not checked against the bar's OHLC. The
+    /// host still owns observation times, accounts and matching.
+    pub fn enable_ordered_external_chart(&mut self) -> Result<(), RuntimeError> {
+        let state = self
+            .external_execution
+            .as_mut()
+            .ok_or_else(|| external_error("ordered charts require external account execution"))?;
+        state.ordered_chart = true;
+        Ok(())
+    }
+
+    pub(crate) fn ordered_external_chart(&self) -> bool {
+        self.external_execution
+            .as_ref()
+            .is_some_and(|state| state.ordered_chart)
+    }
+
     pub(crate) fn prepare_external_window(&mut self, skip: usize) -> Result<(), RuntimeError> {
         if skip == 0 {
             return Ok(());
@@ -259,6 +284,7 @@ impl HistoricalRuntime<'_> {
             ));
         }
         self.external_execution = Some(ExternalExecution {
+            ordered_chart: false,
             options,
             frames,
             passes,
@@ -318,7 +344,9 @@ impl HistoricalRuntime<'_> {
         }
         if let Some(groups) = &passes {
             let limit = if contexts.is_some()
-                && (settings.calc_on_every_tick || settings.calc_on_every_history_tick)
+                && (self.ordered_external_chart()
+                    || settings.calc_on_every_tick
+                    || settings.calc_on_every_history_tick)
             {
                 crate::MAX_STRATEGY_OBSERVATIONS_PER_BAR as usize
             } else {

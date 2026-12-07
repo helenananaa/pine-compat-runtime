@@ -333,6 +333,11 @@ revision. They do not change the existing runtime output schema.
   execution, Bar Magnifier input, session windows, a chart bar calendar,
   standard OHLC prices or initial context windows. The refusal happens before
   any state changes; rebuild over the complete dataset instead.
+- `E_ORDERED_CHART_INPUT`: an ordered chart snapshot has decreasing bar times,
+  closed flags or execution clocks that do not match the bars, or a confirmed
+  bar after an unconfirmed one; or it carries a strategy, which needs external
+  accounts, or execution passes or a schedule on the close-only external batch.
+  Reported before execution; see ORDERED_CHART_INPUT.md.
 - `E_RUNTIME_POISONED`: a historical runtime is asked to execute after an earlier
   bar execution error. Rebuild it before retrying; validation failures before
   execution do not disable the runtime, and realtime transactions retain their

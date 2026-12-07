@@ -549,6 +549,9 @@ impl<'a> HistoricalRuntime<'a> {
     }
 
     fn is_latest_known_bar(&self) -> bool {
+        if self.ordered_chart_input {
+            return self.last_bar_index == Some(self.bars);
+        }
         match self.current_bar_update_kind {
             BarUpdateKind::Historical => self
                 .historical_end
@@ -558,6 +561,9 @@ impl<'a> HistoricalRuntime<'a> {
     }
 
     fn is_last_confirmed_history_bar(&self) -> bool {
+        if self.ordered_chart_input {
+            return self.chart_confirmed_index == Some(self.bars);
+        }
         match self.current_bar_update_kind {
             BarUpdateKind::Historical => self.is_latest_known_bar(),
             BarUpdateKind::Forming | BarUpdateKind::Confirmed => false,

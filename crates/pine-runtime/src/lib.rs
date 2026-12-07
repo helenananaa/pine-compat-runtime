@@ -10,8 +10,9 @@ mod error;
 mod external;
 mod external_schedule;
 pub use external::{
-    EXTERNAL_CLOSING_TICK_SCHEMA_VERSION, EXTERNAL_ORDER_METADATA_SCHEMA_VERSION,
-    EXTERNAL_ORDER_SCHEMA_VERSION, EXTERNAL_REQUEST_UPDATE_SCHEMA_VERSION,
+    EXTERNAL_CHART_EVENT_SCHEMA_VERSION, EXTERNAL_CLOSING_TICK_SCHEMA_VERSION,
+    EXTERNAL_ORDER_METADATA_SCHEMA_VERSION, EXTERNAL_ORDER_SCHEMA_VERSION,
+    EXTERNAL_ORDERED_CHART_SCHEMA_VERSION, EXTERNAL_REQUEST_UPDATE_SCHEMA_VERSION,
     EXTERNAL_REQUEST_WINDOW_PLAN_SCHEMA_VERSION, EXTERNAL_SIZING_SCHEMA_VERSION,
     EXTERNAL_WINDOW_FEEDBACK_SCHEMA_VERSION, ExternalAccountFrame, ExternalExecutionOptions,
     ExternalOrderIntent, ExternalOrderMetadata, ExternalPass, ExternalRequestStream,
@@ -125,7 +126,9 @@ pub use runtime::realtime::{
 };
 pub use runtime::resource_limits::ResourceLimits;
 pub use runtime::valuewhen_limits::ValueWhenLimits;
-pub use runtime::{HISTORY_EXTENSION_UNSUPPORTED, history_extension_blocker};
+pub use runtime::{
+    HISTORY_EXTENSION_UNSUPPORTED, ORDERED_CHART_INPUT_CONTRACT, history_extension_blocker,
+};
 pub use series::SeriesStore;
 pub use session_windows::{
     SESSION_WINDOW_SCHEMA_VERSION, SessionWindowIds, SessionWindowInput, SessionWindowInputError,

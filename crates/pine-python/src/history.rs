@@ -199,6 +199,20 @@ pub(crate) fn parse_bars(bars: &Bound<'_, PyAny>) -> PyResult<Vec<Bar>> {
     Ok(parsed)
 }
 
+/// Parse chart bars ordered by ordinal: timestamps may repeat but not decrease.
+pub(crate) fn parse_ordered_bars(bars: &Bound<'_, PyAny>) -> PyResult<Vec<Bar>> {
+    let mut parsed = Vec::new();
+    for item in bars.try_iter()? {
+        parsed.push(crate::parse_bar(&item?)?);
+    }
+    if parsed.windows(2).any(|pair| pair[1].time < pair[0].time) {
+        return Err(PyValueError::new_err(
+            "E_ORDERED_CHART_INPUT: ordered chart bar times must be nondecreasing",
+        ));
+    }
+    Ok(parsed)
+}
+
 pub(crate) fn validate_bar_times(bars: &[Bar]) -> PyResult<()> {
     let mut previous_time = None;
     for bar in bars {

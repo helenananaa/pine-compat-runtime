@@ -42,7 +42,10 @@ impl HistoricalRuntime<'_> {
         observed_at_ms: i64,
     ) -> Result<(), RuntimeError> {
         self.ensure_execution_ready()?;
-        if let Some(previous) = self.previous_bar_time {
+        // Ordered charts repeat source timestamps, so a chart close does not
+        // bound when the next requested update can be observed.
+        let ordered = self.ordered_external_chart();
+        if let Some(previous) = self.previous_bar_time.filter(|_| !ordered) {
             let earliest = self
                 .request_environment
                 .chart_close(previous)?

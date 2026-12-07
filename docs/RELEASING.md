@@ -23,7 +23,7 @@ The published `v0.3.1` release contains Linux and Windows wheels only. Adding
 macOS to the workflow does not add assets to that existing release; macOS build
 and installed-wheel test results must pass before claiming macOS validation.
 
-The current stable release is `0.3.2`. See
+The current stable release is `0.4.0`. See
 [stable acceptance](STABLE_ACCEPTANCE_20261006.md),
 [migration and limits](STABLE_MIGRATION.md), and the
 [delivery ledger](DELIVERY_ROADMAP.md).
@@ -81,8 +81,8 @@ does not match the packaged version or if the four expected wheels are missing.
 5. Create and push the annotated tag at the selected release commit:
 
    ```text
-   git tag -a v0.3.2 -m "Pine Compat Runtime v0.3.2"
-   git push origin v0.3.2
+   git tag -a v0.4.0 -m "Pine Compat Runtime v0.4.0"
+   git push origin v0.4.0
    ```
 
 6. Confirm the tag workflow succeeds and the GitHub Release contains exactly

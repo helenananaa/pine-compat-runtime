@@ -125,6 +125,7 @@ pub use runtime::realtime::{
 };
 pub use runtime::resource_limits::ResourceLimits;
 pub use runtime::valuewhen_limits::ValueWhenLimits;
+pub use runtime::{HISTORY_EXTENSION_UNSUPPORTED, history_extension_blocker};
 pub use series::SeriesStore;
 pub use session_windows::{
     SESSION_WINDOW_SCHEMA_VERSION, SessionWindowIds, SessionWindowInput, SessionWindowInputError,

@@ -29,8 +29,10 @@ def calendar(symbol, timezone, streams):
 
 def options(daily=None):
     daily = [(o, c, d) for (o, c), d in zip(WINDOWS, LABELS)] if daily is None else daily
+    # Request streams are keyed by the literal timeframe a script requests
+    # ("D" here), unlike calendars, which treat "D" and "1D" as one timeframe.
     return dict(chart_symbol="TEST", chart_timeframe="1D", request_bars={
-        "TEST:1D": BARS,
+        "TEST:D": BARS,
         "$barCalendars": calendar("TEST", "Etc/UTC", {"D": daily, "2D": TWO_DAYS}),
     })
 

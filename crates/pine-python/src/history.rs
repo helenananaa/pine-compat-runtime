@@ -105,6 +105,40 @@ impl HistoricalSession {
         }
         crate::outputs::runtime_result_view_to_py(py, &self.runtime.result_view())
     }
+    /// Append bars that follow the session's horizon. The session must have
+    /// advanced to its horizon; advance to the new length to execute them.
+    /// Rejections leave the session usable at its current cursor.
+    #[pyo3(signature = (bars, execution_times=None))]
+    fn extend(
+        &mut self,
+        py: Python<'_>,
+        bars: &Bound<'_, PyAny>,
+        execution_times: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        self.require_ready()?;
+        if self.cursor != self.bars.len() {
+            return Err(PyValueError::new_err(
+                "historical session must reach its horizon before it is extended",
+            ));
+        }
+        let bars = crate::parse_bars(bars)?;
+        let execution_times = parse_execution_times(execution_times)?;
+        if execution_times.is_some() != self.execution_times.is_some() {
+            return Err(PyValueError::new_err(
+                "execution_times must be supplied for an extension exactly when the session has them",
+            ));
+        }
+        py.detach(|| {
+            self.runtime
+                .extend_historical_dataset(&bars, execution_times.as_deref())
+        })
+        .map_err(|error| PyValueError::new_err(error.message))?;
+        Arc::make_mut(&mut self.bars).extend(bars);
+        if let (Some(existing), Some(times)) = (&mut self.execution_times, execution_times) {
+            Arc::make_mut(existing).extend(times);
+        }
+        Ok(())
+    }
     fn fork(&self) -> PyResult<Self> {
         self.require_ready()?;
         Ok(self.clone())

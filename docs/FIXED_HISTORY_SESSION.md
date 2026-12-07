@@ -33,6 +33,37 @@ Execution errors disable further advance and fork, including attempts to read
 output at the unchanged cursor. Recreate the session or use an earlier healthy
 fork. Previously returned outputs and saved healthy forks remain valid.
 
+## Extending the horizon
+
+A host that follows newly closed bars can keep one session and execute only
+those bars (development builds; unreleased):
+
+```python
+if program.history_extension_blocker is None:
+    session.advance(len(bars))              # reach the current horizon
+    session.extend(new_bars, execution_times=None)
+    output = session.advance(len(bars) + len(new_bars))
+```
+
+The extension must follow the last bar in increasing time order, and the session
+must have advanced to its horizon. Supply execution_times exactly when the
+session was created with them. The horizon moves to the new last bar, and the
+output equals one run over every bar.
+
+That equality cannot hold when an earlier bar sees where the dataset ends or a
+frozen input cannot grow with the bars. `Program.history_extension_blocker`
+names the program-level reason (reads of last_bar_index, last_bar_time,
+barstate.islast, barstate.islastconfirmedhistory, session.islastbar,
+chart.right_visible_bar_time, any request.* call, or a positive
+calc_bars_count). extend additionally refuses sessions with magnifier bars,
+session windows, a chart bar calendar or standard OHLC prices. In either case
+extend raises `E_HISTORY_EXTENSION_UNSUPPORTED` before any state changes; the
+session stays usable at its cursor, and the host rebuilds over the complete
+dataset instead.
+A fork keeps its own horizon. Rust exposes the same check as
+`history_extension_blocker` and the operation as
+`HistoricalRuntime::extend_historical_dataset`.
+
 Realtime updates use realtime_session. Acquisition, eviction, processes and
 durable checkpoints belong to callers. Rust exposes set_historical_horizon
 before execution; the existing historical_dataset iterator remains available

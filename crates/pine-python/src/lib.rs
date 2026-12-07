@@ -117,6 +117,13 @@ impl PyProgram {
             .map(|count| count as usize)
     }
 
+    /// Why `HistoricalSession.extend` could differ from one dataset of every
+    /// bar for this program, or None. Session inputs are checked by `extend`.
+    #[getter]
+    fn history_extension_blocker(&self) -> Option<&'static str> {
+        pine_runtime::history_extension_blocker(&self.hir)
+    }
+
     /// Create a stateful streaming evaluator with host-owned accounts.
     #[pyo3(signature=(input_overrides=None, chart_symbol=None, chart_timeframe=None, request_bars=None, *, closing_ticks=false, risk_rules=false, scheduled=false, order_metadata=false))]
     #[allow(clippy::too_many_arguments)]

@@ -327,6 +327,12 @@ revision. They do not change the existing runtime output schema.
   history, or the replacement bars do not follow the retained prefix.
 - `E_HISTORY_CLOCK`: historical correction mixed execution timestamps with a
   prefix recorded without them, or omitted timestamps when the prefix has them.
+- `E_HISTORY_EXTENSION_UNSUPPORTED`: extending a fixed history could differ
+  from one dataset of every bar. The script reads where the dataset ends,
+  requests other data or sets `calc_bars_count`, or the runtime has external
+  execution, Bar Magnifier input, session windows, a chart bar calendar,
+  standard OHLC prices or initial context windows. The refusal happens before
+  any state changes; rebuild over the complete dataset instead.
 - `E_RUNTIME_POISONED`: a historical runtime is asked to execute after an earlier
   bar execution error. Rebuild it before retrying; validation failures before
   execution do not disable the runtime, and realtime transactions retain their

@@ -230,6 +230,10 @@ impl RequestEnvironment {
         self
     }
 
+    pub(crate) fn has_standard_ohlc_provider(&self) -> bool {
+        self.standard_ohlc.is_some()
+    }
+
     pub(crate) fn standard_ohlc_bar(
         &self,
         observation: crate::StandardOhlcObservation,

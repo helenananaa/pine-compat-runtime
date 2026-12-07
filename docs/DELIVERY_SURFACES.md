@@ -17,7 +17,8 @@ their original source pins and do not substitute for current release assets.
 For host-owned accounts, Rust and Python also expose external intent evaluation;
 see [external feedback](EXTERNAL_BROKER_V1.md) and
 [fixed history](FIXED_HISTORY_SESSION.md). CLI and WASM do not expose these new
-host interfaces in 0.3.2.
+host interfaces in 0.3.2. [Ordered chart input](ORDERED_CHART_INPUT.md) for
+event charts whose bars share timestamps is likewise Rust/Python only.
 
 ## Integrated streaming API
 

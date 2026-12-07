@@ -11,6 +11,14 @@ use pyo3::types::{PyAny, PyBool, PyDict, PyInt, PyModule};
 pub(crate) fn register_schemas(module: &Bound<'_, PyModule>) -> PyResult<()> {
     for (name, version) in [
         ("EXTERNAL_CLOCK_SCHEMA_VERSION", 1),
+        (
+            "EXTERNAL_ORDERED_CHART_SCHEMA_VERSION",
+            pine_runtime::EXTERNAL_ORDERED_CHART_SCHEMA_VERSION,
+        ),
+        (
+            "EXTERNAL_CHART_EVENT_SCHEMA_VERSION",
+            pine_runtime::EXTERNAL_CHART_EVENT_SCHEMA_VERSION,
+        ),
         // ExternalSession.append(snapshot=False) and ExternalSession.diagnostics().
         ("EXTERNAL_COMPACT_APPEND_SCHEMA_VERSION", 1),
         (
@@ -83,8 +91,18 @@ pub(crate) fn run(
     risk_rules: bool,
     execution_schedule: Option<&Bound<'_, PyAny>>,
     order_metadata: bool,
+    ordered_chart: bool,
 ) -> PyResult<Py<PyAny>> {
-    let bars = parse_bars(bars)?;
+    let bars = if ordered_chart {
+        if execution_schedule.is_some() || execution_passes.is_some() {
+            return Err(PyValueError::new_err(
+                "E_ORDERED_CHART_INPUT: ordered chart strategies use close-only external execution",
+            ));
+        }
+        crate::parse_ordered_bars(bars)?
+    } else {
+        parse_bars(bars)?
+    };
     let execution_times = parse_execution_times(execution_times)?;
     let json = PyModule::import(py, "json")?;
     let raw: String = json.call_method1("dumps", (accounts,))?.extract()?;
@@ -120,6 +138,11 @@ pub(crate) fn run(
         None => runtime.with_external_accounts_and_options(frames, passes, options),
     }
     .map_err(|err| PyValueError::new_err(err.message))?;
+    if ordered_chart {
+        runtime
+            .enable_ordered_external_chart()
+            .map_err(|err| PyValueError::new_err(err.message))?;
+    }
     py.detach(|| match execution_times.as_deref() {
         Some(times) => runtime.append_bars_with_execution_times(&bars, times),
         None => runtime.append_bars(&bars),
@@ -188,6 +211,7 @@ impl ExternalSession {
         risk_rules: bool,
         scheduled: bool,
         order_metadata: bool,
+        ordered_chart: bool,
     ) -> PyResult<Self> {
         let runtime = HistoricalRuntime::from_prepared_with_request_environment_and_input_overrides(
             &program.hir,
@@ -199,7 +223,7 @@ impl ExternalSession {
             risk_rules,
             order_metadata,
         };
-        let runtime = if scheduled {
+        let mut runtime = if scheduled {
             runtime.with_external_schedule(vec![], vec![], options)
         } else {
             runtime.with_external_accounts_and_options(
@@ -213,6 +237,11 @@ impl ExternalSession {
             )
         }
         .map_err(|err| PyValueError::new_err(err.message))?;
+        if ordered_chart {
+            runtime
+                .enable_ordered_external_chart()
+                .map_err(|err| PyValueError::new_err(err.message))?;
+        }
         Ok(Self {
             runtime,
             pyramiding: program.hir.strategy_settings.pyramiding_limit,

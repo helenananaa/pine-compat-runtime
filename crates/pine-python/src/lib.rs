@@ -7,13 +7,13 @@ use pine_runtime::{
     RequestKey, RequestTimeframe, encode_color_literal, input_calls, is_valid_public_color,
     magnifier_input_from_json, session_window_input_from_json,
 };
-use pine_sema::{Analysis, PUBLIC_ANALYSIS_SCHEMA_VERSION, analyze_input};
-use pine_syntax::{Diagnostic, SourceFile, Span};
+use pine_sema::{PUBLIC_ANALYSIS_SCHEMA_VERSION, analyze_input};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyAny, PyBool, PyDict, PyList, PyModule, PySequence};
+use pyo3::types::{PyAny, PyBool, PyDict, PyModule, PySequence};
 mod alerts;
 mod analysis_input;
+mod analysis_output;
 mod changes;
 mod chart_metadata;
 mod diagnostics;
@@ -31,9 +31,9 @@ mod tables;
 mod tests;
 use alerts::{render_strategy_order_fill_alert_template, render_strategy_order_fill_running_alert};
 use analysis_input::analysis_input_from_python;
-use diagnostics::{diagnostics_have_errors, format_diagnostics, severity_name};
-use history::{parse_bars, parse_execution_times};
-use input_metadata::inputs_to_py;
+use analysis_output::analysis_to_py;
+use diagnostics::{diagnostics_have_errors, format_diagnostics};
+use history::{parse_bars, parse_execution_times, parse_ordered_bars};
 use outputs::runtime_result_view_to_py;
 use realtime::PyRealtimeSession;
 use request_input::parse_request_environment;
@@ -72,7 +72,7 @@ impl PyProgram {
         )
     }
     /// Evaluate against host-owned account frames; never run the native broker.
-    #[pyo3(signature = (bars, accounts, input_overrides=None, chart_symbol=None, chart_timeframe=None, execution_passes=None, request_bars=None, execution_times=None, *, closing_ticks=false, risk_rules=false, execution_schedule=None, order_metadata=false))]
+    #[pyo3(signature = (bars, accounts, input_overrides=None, chart_symbol=None, chart_timeframe=None, execution_passes=None, request_bars=None, execution_times=None, *, closing_ticks=false, risk_rules=false, execution_schedule=None, order_metadata=false, ordered_chart=false))]
     #[allow(clippy::too_many_arguments)]
     fn run_external(
         &self,
@@ -89,6 +89,7 @@ impl PyProgram {
         risk_rules: bool,
         execution_schedule: Option<&Bound<'_, PyAny>>,
         order_metadata: bool,
+        ordered_chart: bool,
     ) -> PyResult<Py<PyAny>> {
         external::run(
             self,
@@ -105,6 +106,7 @@ impl PyProgram {
             risk_rules,
             execution_schedule,
             order_metadata,
+            ordered_chart,
         )
     }
 
@@ -125,7 +127,7 @@ impl PyProgram {
     }
 
     /// Create a stateful streaming evaluator with host-owned accounts.
-    #[pyo3(signature=(input_overrides=None, chart_symbol=None, chart_timeframe=None, request_bars=None, *, closing_ticks=false, risk_rules=false, scheduled=false, order_metadata=false))]
+    #[pyo3(signature=(input_overrides=None, chart_symbol=None, chart_timeframe=None, request_bars=None, *, closing_ticks=false, risk_rules=false, scheduled=false, order_metadata=false, ordered_chart=false))]
     #[allow(clippy::too_many_arguments)]
     fn external_session(
         &self,
@@ -137,6 +139,7 @@ impl PyProgram {
         risk_rules: bool,
         scheduled: bool,
         order_metadata: bool,
+        ordered_chart: bool,
     ) -> PyResult<external::ExternalSession> {
         external::ExternalSession::new(
             self,
@@ -148,6 +151,7 @@ impl PyProgram {
             risk_rules,
             scheduled,
             order_metadata,
+            ordered_chart,
         )
     }
 
@@ -186,7 +190,8 @@ impl PyProgram {
         chart_timeframe=None,
         execution_times=None,
         magnifier_bars=None,
-        session_windows=None
+        session_windows=None,
+        chart_closed=None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn run(
@@ -200,8 +205,18 @@ impl PyProgram {
         execution_times: Option<&Bound<'_, PyAny>>,
         magnifier_bars: Option<&Bound<'_, PyAny>>,
         session_windows: Option<&Bound<'_, PyAny>>,
+        chart_closed: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Py<PyAny>> {
-        let bars = parse_bars(bars)?;
+        // Closed flags select an ordered chart: one snapshot whose bars may
+        // share timestamps and end with unconfirmed preview rows.
+        let closed = chart_closed
+            .map(|value| value.extract::<Vec<bool>>())
+            .transpose()?;
+        let bars = if closed.is_some() {
+            parse_ordered_bars(bars)?
+        } else {
+            parse_bars(bars)?
+        };
         let request_environment =
             parse_request_environment(request_bars, chart_symbol, chart_timeframe)?;
         let input_overrides = parse_input_overrides(input_overrides, &self.hir)?;
@@ -221,6 +236,11 @@ impl PyProgram {
             runtime = runtime
                 .with_session_windows(session_windows)
                 .map_err(|err| PyValueError::new_err(err.message))?;
+        }
+        if let Some(closed) = closed {
+            py.detach(|| runtime.execute_ordered_chart(&bars, &closed, execution_times.as_deref()))
+                .map_err(|err| PyValueError::new_err(err.message))?;
+            return runtime_result_view_to_py(py, &runtime.result_view());
         }
         py.detach(|| match execution_times.as_deref() {
             Some(execution_times) => {
@@ -307,7 +327,8 @@ fn analyze_script(
     chart_timeframe=None,
     execution_times=None,
     magnifier_bars=None,
-    session_windows=None
+    session_windows=None,
+    chart_closed=None
 ))]
 #[allow(clippy::too_many_arguments)]
 fn run_script(
@@ -322,6 +343,7 @@ fn run_script(
     execution_times: Option<&Bound<'_, PyAny>>,
     magnifier_bars: Option<&Bound<'_, PyAny>>,
     session_windows: Option<&Bound<'_, PyAny>>,
+    chart_closed: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Py<PyAny>> {
     let program = compile_script(source, library_sources)?;
     program.run(
@@ -334,6 +356,7 @@ fn run_script(
         execution_times,
         magnifier_bars,
         session_windows,
+        chart_closed,
     )
 }
 
@@ -345,6 +368,10 @@ fn pine_compat(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     module.add("__version__", env!("CARGO_PKG_VERSION"))?;
     module.add("EVENT_REQUEST_SERIES_CONTRACT", "renko-event-rows/1")?;
+    module.add(
+        "ORDERED_CHART_INPUT_CONTRACT",
+        pine_runtime::ORDERED_CHART_INPUT_CONTRACT,
+    )?;
     module.add("ANALYSIS_SCHEMA_VERSION", PUBLIC_ANALYSIS_SCHEMA_VERSION)?;
     module.add("RUNTIME_SCHEMA_VERSION", PUBLIC_RUNTIME_SCHEMA_VERSION)?;
     external::register_schemas(module)?;
@@ -703,116 +730,4 @@ fn finite_bar_value(value: f64, name: &str) -> PyResult<f64> {
     Err(PyValueError::new_err(format!(
         "bar `{name}` value must be finite"
     )))
-}
-
-fn analysis_to_py(py: Python<'_>, source: &SourceFile, analysis: &Analysis) -> PyResult<Py<PyAny>> {
-    let output = PyDict::new(py);
-    output.set_item("schemaVersion", PUBLIC_ANALYSIS_SCHEMA_VERSION)?;
-    output.set_item("languageVersion", analysis.compatibility.language_version)?;
-    output.set_item(
-        "languageVersionOrigin",
-        analysis.compatibility.language_version_origin.name(),
-    )?;
-    output.set_item(
-        "dialect",
-        analysis.compatibility.dialect.map(|dialect| dialect.name()),
-    )?;
-    output.set_item("scriptMode", analysis.compatibility.script_mode.name())?;
-    output.set_item(
-        "diagnostics",
-        diagnostics_to_py(py, source, &analysis.diagnostics)?,
-    )?;
-    output.set_item("compatibility", compatibility_to_py(py, source, analysis)?)?;
-    output.set_item("executable", analysis.hir.is_some())?;
-    output.set_item("inputs", inputs_to_py(py, analysis)?)?;
-    Ok(output.into_any().unbind())
-}
-
-fn compatibility_to_py(
-    py: Python<'_>,
-    source: &SourceFile,
-    analysis: &Analysis,
-) -> PyResult<Py<PyAny>> {
-    let output = PyDict::new(py);
-    let supported = PyList::empty(py);
-    for feature in &analysis.compatibility.supported {
-        let item = PyDict::new(py);
-        item.set_item("feature", &feature.feature)?;
-        item.set_item("span", span_to_py(py, source, feature.span)?)?;
-        supported.append(item)?;
-    }
-
-    let unsupported = PyList::empty(py);
-    for feature in &analysis.compatibility.unsupported {
-        let item = PyDict::new(py);
-        item.set_item("feature", &feature.feature)?;
-        item.set_item("reason", &feature.reason)?;
-        item.set_item("span", span_to_py(py, source, feature.span)?)?;
-        unsupported.append(item)?;
-    }
-
-    output.set_item("supported", supported)?;
-    output.set_item("unsupported", unsupported)?;
-
-    let legacy_translations = PyList::empty(py);
-    for translation in &analysis.compatibility.legacy_translations {
-        let item = PyDict::new(py);
-        item.set_item("sourceFeature", &translation.source_feature)?;
-        item.set_item("canonicalFeature", &translation.canonical_feature)?;
-        item.set_item("kind", translation.kind.name())?;
-        item.set_item("span", span_to_py(py, source, translation.span)?)?;
-        legacy_translations.append(item)?;
-    }
-    output.set_item("legacyTranslations", legacy_translations)?;
-
-    let legacy_emulations = PyList::empty(py);
-    for emulation in &analysis.compatibility.legacy_emulations {
-        let item = PyDict::new(py);
-        item.set_item("feature", &emulation.feature)?;
-        item.set_item("behavior", &emulation.behavior)?;
-        item.set_item("span", span_to_py(py, source, emulation.span)?)?;
-        legacy_emulations.append(item)?;
-    }
-    output.set_item("legacyEmulations", legacy_emulations)?;
-    Ok(output.into_any().unbind())
-}
-
-fn diagnostics_to_py(
-    py: Python<'_>,
-    source: &SourceFile,
-    diagnostics: &[Diagnostic],
-) -> PyResult<Py<PyAny>> {
-    let output = PyList::empty(py);
-    for diagnostic in diagnostics {
-        let item = PyDict::new(py);
-        item.set_item("code", &diagnostic.code)?;
-        item.set_item("severity", severity_name(diagnostic.severity))?;
-        item.set_item("message", &diagnostic.message)?;
-        let location = diagnostic.line_col(source);
-        let span = PyDict::new(py);
-        span.set_item("start", diagnostic.span.start)?;
-        span.set_item("end", diagnostic.span.end)?;
-        span.set_item("line", location.line)?;
-        span.set_item("column", location.column)?;
-        if let Some(origin) = &diagnostic.source {
-            span.set_item("sourceId", origin.source_id)?;
-            span.set_item("sourceName", &origin.source_name)?;
-            if let Some(key) = &origin.library_key {
-                span.set_item("libraryKey", key)?;
-            }
-        }
-        item.set_item("span", span)?;
-        output.append(item)?;
-    }
-    Ok(output.into_any().unbind())
-}
-
-fn span_to_py(py: Python<'_>, source: &SourceFile, span: Span) -> PyResult<Py<PyAny>> {
-    let line_col = source.line_col(span.start);
-    let output = PyDict::new(py);
-    output.set_item("start", span.start)?;
-    output.set_item("end", span.end)?;
-    output.set_item("line", line_col.line)?;
-    output.set_item("column", line_col.column)?;
-    Ok(output.into_any().unbind())
 }

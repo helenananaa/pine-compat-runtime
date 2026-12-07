@@ -24,10 +24,11 @@ impl HistoricalRuntime<'_> {
         self.first_bar_close.get_or_insert(bar.close);
         self.chart_visible_left_time.get_or_insert(bar.time);
         if self.historical_end.is_none()
-            || matches!(
-                self.current_bar_update_kind,
-                BarUpdateKind::Forming | BarUpdateKind::Confirmed
-            )
+            || (!self.ordered_chart_input
+                && matches!(
+                    self.current_bar_update_kind,
+                    BarUpdateKind::Forming | BarUpdateKind::Confirmed
+                ))
         {
             self.last_bar_index = Some(bar_index);
             self.last_bar_time = Some(bar.time);

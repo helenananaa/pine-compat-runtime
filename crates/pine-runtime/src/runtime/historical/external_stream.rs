@@ -91,9 +91,9 @@ impl HistoricalRuntime<'_> {
             return Err(external_error("a fresh explicit-schedule bar is required"));
         }
         if !valid_bar(canonical)
-            || self
-                .previous_bar_time
-                .is_some_and(|time| canonical.time <= time)
+            || self.previous_bar_time.is_some_and(|time| {
+                canonical.time < time || (!state.ordered_chart && canonical.time == time)
+            })
             || (bar_state == ExternalBarState::Historical
                 && state
                     .contexts
@@ -136,7 +136,8 @@ impl HistoricalRuntime<'_> {
         } else {
             0
         };
-        let limit = if self.program.strategy_settings.calc_on_every_tick
+        let limit = if state.ordered_chart
+            || self.program.strategy_settings.calc_on_every_tick
             || self.program.strategy_settings.calc_on_every_history_tick
         {
             crate::MAX_STRATEGY_OBSERVATIONS_PER_BAR as usize
@@ -148,6 +149,7 @@ impl HistoricalRuntime<'_> {
             || bar.time != open.canonical.time
             || pass.context.bar_state != open.bar_state
             || (open.bar_state == ExternalBarState::Historical
+                && !state.ordered_chart
                 && (bar.open != open.canonical.open
                     || bar.high > open.canonical.high
                     || bar.low < open.canonical.low

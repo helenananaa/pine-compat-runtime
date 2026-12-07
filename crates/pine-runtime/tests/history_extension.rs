@@ -55,7 +55,7 @@ fn bars(count: usize) -> Vec<Bar> {
         .collect()
 }
 
-fn executed(program: &pine_ir::HirProgram, bars: &[Bar]) -> HistoricalRuntime<'_> {
+fn executed<'a>(program: &'a pine_ir::HirProgram, bars: &[Bar]) -> HistoricalRuntime<'a> {
     let mut runtime = HistoricalRuntime::new(program);
     let first = runtime.initialize_historical_dataset(bars, None).unwrap();
     for bar in &bars[first..] {

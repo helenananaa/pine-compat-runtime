@@ -1,8 +1,20 @@
 name: CI
 
 on:
+  # Branch work is verified through pull requests (drafts included); pushing to
+  # main re-verifies the merged result and refreshes the dependency cache.
   push:
+    branches:
+      - main
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   verify:
@@ -15,6 +27,12 @@ jobs:
           toolchain: "1.95.0"
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Shared with the Quick check workflow. Only main writes the cache, so
+          # pull requests restore main's dependencies without filling the quota.
+          shared-key: workspace-${{ runner.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.10"
@@ -35,6 +53,10 @@ jobs:
           toolchain: "1.95.0"
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace-${{ runner.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.10"

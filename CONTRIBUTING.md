@@ -36,6 +36,26 @@ Windows contributors can run the equivalent full gate with:
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify.ps1 -Python python
 ```
 
+### Remote checks
+
+On a machine that should not build the workspace, push a branch and open a
+pull request (a draft is enough): CI runs the complete Linux and Windows gates
+on every pull request update. Pushes outside a pull request only run CI on
+`main`; `gh workflow run ci.yml --ref <branch>` runs it manually.
+
+While iterating, the **Quick check** workflow runs a chosen subset on one
+runner and restores the dependency cache written by CI on `main`:
+
+```bash
+gh workflow run quick.yml --ref my-branch \
+  -f cargo="-p pine-runtime --test standard_ohlc" \
+  -f pytest="python/tests/test_realtime_session.py" \
+  -f os=ubuntu-latest -f lint=true -f wasm=false
+```
+
+An empty `cargo` or `pytest` value skips that step. Quick check is not a
+release gate; the pull request still needs the complete CI result.
+
 Python binding changes should also be checked in an active virtual environment
 where the extension module can be installed:
 

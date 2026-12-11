@@ -13,6 +13,20 @@ mod fields;
 mod metadata;
 mod quantity;
 
+/// `strategy.exit` level arguments, each evaluated once per call. `None` means
+/// the argument was omitted or evaluated to Pine `na`: both leave the level
+/// unspecified.
+#[derive(Clone, Copy)]
+struct StrategyExitLevels {
+    stop: Option<f64>,
+    limit: Option<f64>,
+    profit: Option<f64>,
+    loss: Option<f64>,
+    trail_price: Option<f64>,
+    trail_points: Option<f64>,
+    trail_offset: Option<f64>,
+}
+
 #[derive(Clone, Copy)]
 enum StrategyExitQuantityArg {
     Full,
@@ -295,7 +309,7 @@ impl<'a> HistoricalRuntime<'a> {
             return Ok(None);
         };
         let value = self.eval_expr(expr)?;
-        // Pine na means this price was not specified. Other invalid prices
+        // Pine na means this level was not specified. Other invalid values
         // still reach the broker's validation; do not erase them as defaults.
         Ok(if value.is_na() {
             None
@@ -774,19 +788,6 @@ impl<'a> HistoricalRuntime<'a> {
         Ok(PineValue::Void)
     }
 
-    fn eval_strategy_profit_ticks(
-        &mut self,
-        profit_expr: &pine_ir::HirExpr,
-        extra_profit_expr: Option<&pine_ir::HirExpr>,
-    ) -> Result<f64, RuntimeError> {
-        let profit = self.eval_expr(profit_expr)?.as_f64().unwrap_or(f64::NAN);
-        let Some(extra_expr) = extra_profit_expr else {
-            return Ok(profit);
-        };
-        let extra = self.eval_expr(extra_expr)?.as_f64().unwrap_or(f64::NAN);
-        Ok(profit.min(extra))
-    }
-
     fn eval_strategy_exit(&mut self, args: &[HirCallArg]) -> Result<PineValue, RuntimeError> {
         let Some(_bar) = self.current_bar else {
             return Err(RuntimeError {
@@ -815,7 +816,6 @@ impl<'a> HistoricalRuntime<'a> {
             None
         };
         let profit_expr = explicit_profit_expr.or(legacy_trail_profit_expr);
-        let extra_profit_expr = explicit_profit_expr.and(legacy_trail_profit_expr);
         let qty_expr = call_arg_expr(args, 9, "qty");
         let qty_percent_expr = call_arg_expr(args, 10, "qty_percent");
         let metadata = self.eval_strategy_exit_metadata(args)?;
@@ -860,51 +860,81 @@ impl<'a> HistoricalRuntime<'a> {
             (None, Some(qty_percent)) => StrategyExitQuantityArg::Percent(qty_percent),
             (None, None) => StrategyExitQuantityArg::Full,
         };
-        let has_downside = stop_expr.is_some() || loss_expr.is_some();
-        let has_upside = limit_expr.is_some() || profit_expr.is_some();
-        let has_fixed_exit = has_downside || has_upside;
-        let has_trailing_activation = trail_price_expr.is_some() || trail_points_expr.is_some();
-        if (trail_offset_expr.is_some() && has_trailing_activation && has_fixed_exit)
+        // Each level is evaluated once, in parameter order. Pine `na` leaves a
+        // level unspecified, exactly as if the argument were omitted.
+        let levels = StrategyExitLevels {
+            stop: self.eval_optional_order_price(stop_expr)?,
+            limit: self.eval_optional_order_price(limit_expr)?,
+            profit: self.eval_optional_order_price(explicit_profit_expr)?,
+            loss: self.eval_optional_order_price(loss_expr)?,
+            trail_price: self.eval_optional_order_price(trail_price_expr)?,
+            trail_points: self.eval_optional_order_price(trail_points_expr)?,
+            trail_offset: self.eval_optional_order_price(trail_offset_expr)?,
+        };
+        let written_fixed_exit = stop_expr.is_some()
+            || loss_expr.is_some()
+            || limit_expr.is_some()
+            || profit_expr.is_some();
+        let written_trailing_activation = trail_price_expr.is_some() || trail_points_expr.is_some();
+        if (trail_offset_expr.is_some() && written_trailing_activation && written_fixed_exit)
             || (stop_expr.is_some() && loss_expr.is_some())
             || (limit_expr.is_some() && profit_expr.is_some())
             || (trail_price_expr.is_some()
                 && trail_points_expr.is_some()
                 && trail_offset_expr.is_some())
         {
-            return self.eval_combined_exit(args, id, from_entry, quantity, metadata);
+            // The combined resolver already treats every unspecified level as
+            // absent, so it keeps routing by the written argument set.
+            return self.eval_combined_exit(levels, id, from_entry, quantity, metadata);
         }
+        // Legacy v4 profit plus trail_points means the nearer profit target.
+        let (profit, trail_points) = if legacy_trail_profit_expr.is_some() {
+            let profit = match (levels.profit, levels.trail_points) {
+                (Some(profit), Some(extra)) => Some(profit.min(extra)),
+                (profit, None) => profit,
+                (None, extra) => extra,
+            };
+            (profit, None)
+        } else {
+            (levels.profit, levels.trail_points)
+        };
+        let StrategyExitLevels {
+            stop,
+            limit,
+            loss,
+            trail_price,
+            trail_offset,
+            ..
+        } = levels;
+        let has_downside = stop.is_some() || loss.is_some();
+        let has_upside = limit.is_some() || profit.is_some();
+        let has_fixed_exit = has_downside || has_upside;
+        let has_trailing_activation = trail_price.is_some() || trail_points.is_some();
         // A lone activation argument has no effect when a fixed exit exists.
         let has_trailing = legacy_trail_profit_expr.is_none()
-            && (trail_offset_expr.is_some() || (has_trailing_activation && !has_fixed_exit));
-        let has_single_trailing_activation =
-            trail_price_expr.is_some() != trail_points_expr.is_some();
+            && (trail_offset.is_some() || (has_trailing_activation && !has_fixed_exit));
+        let has_single_trailing_activation = trail_price.is_some() != trail_points.is_some();
         let is_trailing_only =
-            !has_fixed_exit && has_single_trailing_activation && trail_offset_expr.is_some();
-        let is_stop_profit_bracket = stop_expr.is_some()
-            && profit_expr.is_some()
-            && loss_expr.is_none()
-            && limit_expr.is_none();
-        let is_loss_limit_bracket = loss_expr.is_some()
-            && limit_expr.is_some()
-            && stop_expr.is_none()
-            && profit_expr.is_none();
-        let is_loss_profit_bracket = loss_expr.is_some()
-            && profit_expr.is_some()
-            && stop_expr.is_none()
-            && limit_expr.is_none();
-        let is_omitted_absolute_single = (stop_expr.is_some() != limit_expr.is_some())
-            && profit_expr.is_none()
-            && loss_expr.is_none()
+            !has_fixed_exit && has_single_trailing_activation && trail_offset.is_some();
+        let is_stop_profit_bracket =
+            stop.is_some() && profit.is_some() && loss.is_none() && limit.is_none();
+        let is_loss_limit_bracket =
+            loss.is_some() && limit.is_some() && stop.is_none() && profit.is_none();
+        let is_loss_profit_bracket =
+            loss.is_some() && profit.is_some() && stop.is_none() && limit.is_none();
+        let is_omitted_absolute_single = (stop.is_some() != limit.is_some())
+            && profit.is_none()
+            && loss.is_none()
             && !has_trailing;
-        let is_omitted_absolute_bracket = stop_expr.is_some()
-            && limit_expr.is_some()
-            && profit_expr.is_none()
-            && loss_expr.is_none()
+        let is_omitted_absolute_bracket = stop.is_some()
+            && limit.is_some()
+            && profit.is_none()
+            && loss.is_none()
             && !has_trailing
             && matches!(quantity, StrategyExitQuantityArg::Full);
-        let is_omitted_relative_single = (profit_expr.is_some() != loss_expr.is_some())
-            && stop_expr.is_none()
-            && limit_expr.is_none()
+        let is_omitted_relative_single = (profit.is_some() != loss.is_some())
+            && stop.is_none()
+            && limit.is_none()
             && !has_trailing
             && matches!(quantity, StrategyExitQuantityArg::Full);
         let is_omitted_loss_profit_bracket = is_loss_profit_bracket
@@ -917,12 +947,12 @@ impl<'a> HistoricalRuntime<'a> {
             && !has_trailing
             && matches!(quantity, StrategyExitQuantityArg::Full);
         let is_omitted_trail_price = is_trailing_only
-            && trail_price_expr.is_some()
-            && trail_points_expr.is_none()
+            && trail_price.is_some()
+            && trail_points.is_none()
             && matches!(quantity, StrategyExitQuantityArg::Full);
         let is_omitted_trail_points = is_trailing_only
-            && trail_points_expr.is_some()
-            && trail_price_expr.is_none()
+            && trail_points.is_some()
+            && trail_price.is_none()
             && matches!(quantity, StrategyExitQuantityArg::Full);
         if from_entry.is_empty()
             && !(is_omitted_absolute_single
@@ -937,8 +967,8 @@ impl<'a> HistoricalRuntime<'a> {
             return Ok(PineValue::Void);
         }
         let has_unsupported_entry_relative_active_entry_exit =
-            (has_trailing && trail_points_expr.is_some() && !is_trailing_only)
-                || ((profit_expr.is_some() || loss_expr.is_some())
+            (has_trailing && trail_points.is_some() && !is_trailing_only)
+                || ((profit.is_some() || loss.is_some())
                     && has_downside
                     && has_upside
                     && !is_stop_profit_bracket
@@ -958,17 +988,8 @@ impl<'a> HistoricalRuntime<'a> {
             }
 
             let mintick = self.request_environment.chart().min_tick();
-            if let Some(trail_price_expr) = trail_price_expr {
-                let activation_price = self
-                    .eval_expr(trail_price_expr)?
-                    .as_f64()
-                    .unwrap_or(f64::NAN);
-                let trail_offset_expr =
-                    trail_offset_expr.expect("checked trailing offset presence");
-                let trail_offset_ticks = self
-                    .eval_expr(trail_offset_expr)?
-                    .as_f64()
-                    .unwrap_or(f64::NAN);
+            if let Some(activation_price) = trail_price {
+                let trail_offset_ticks = trail_offset.expect("checked trailing offset presence");
                 self.place_exit_trail_price_quantity(
                     id,
                     from_entry,
@@ -984,17 +1005,8 @@ impl<'a> HistoricalRuntime<'a> {
                 return Ok(PineValue::Void);
             }
 
-            if let Some(trail_points_expr) = trail_points_expr {
-                let activation_ticks = self
-                    .eval_expr(trail_points_expr)?
-                    .as_f64()
-                    .unwrap_or(f64::NAN);
-                let trail_offset_expr =
-                    trail_offset_expr.expect("checked trailing offset presence");
-                let trail_offset_ticks = self
-                    .eval_expr(trail_offset_expr)?
-                    .as_f64()
-                    .unwrap_or(f64::NAN);
+            if let Some(activation_ticks) = trail_points {
+                let trail_offset_ticks = trail_offset.expect("checked trailing offset presence");
                 if from_entry.is_empty() {
                     self.strategy_broker
                         .with_next_exit_metadata(metadata.clone(), |broker| {
@@ -1028,14 +1040,8 @@ impl<'a> HistoricalRuntime<'a> {
 
         if has_downside && has_upside {
             if is_stop_profit_bracket {
-                let stop_price = self
-                    .eval_expr(stop_expr.expect("checked stop presence"))?
-                    .as_f64()
-                    .unwrap_or(f64::NAN);
-                let profit_ticks = self.eval_strategy_profit_ticks(
-                    profit_expr.expect("checked profit presence"),
-                    extra_profit_expr,
-                )?;
+                let stop_price = stop.expect("checked stop presence");
+                let profit_ticks = profit.expect("checked profit presence");
                 let mintick = self.request_environment.chart().min_tick();
                 if from_entry.is_empty() {
                     self.strategy_broker
@@ -1067,14 +1073,8 @@ impl<'a> HistoricalRuntime<'a> {
                 return Ok(PineValue::Void);
             }
             if is_loss_limit_bracket {
-                let loss_ticks = self
-                    .eval_expr(loss_expr.expect("checked loss presence"))?
-                    .as_f64()
-                    .unwrap_or(f64::NAN);
-                let limit_price = self
-                    .eval_expr(limit_expr.expect("checked limit presence"))?
-                    .as_f64()
-                    .unwrap_or(f64::NAN);
+                let loss_ticks = loss.expect("checked loss presence");
+                let limit_price = limit.expect("checked limit presence");
                 let mintick = self.request_environment.chart().min_tick();
                 if from_entry.is_empty() {
                     self.strategy_broker
@@ -1106,14 +1106,8 @@ impl<'a> HistoricalRuntime<'a> {
                 return Ok(PineValue::Void);
             }
             if is_loss_profit_bracket {
-                let loss_ticks = self
-                    .eval_expr(loss_expr.expect("checked loss presence"))?
-                    .as_f64()
-                    .unwrap_or(f64::NAN);
-                let profit_ticks = self.eval_strategy_profit_ticks(
-                    profit_expr.expect("checked profit presence"),
-                    extra_profit_expr,
-                )?;
+                let loss_ticks = loss.expect("checked loss presence");
+                let profit_ticks = profit.expect("checked profit presence");
                 let mintick = self.request_environment.chart().min_tick();
                 if from_entry.is_empty() {
                     self.strategy_broker
@@ -1145,10 +1139,9 @@ impl<'a> HistoricalRuntime<'a> {
                 return Ok(PineValue::Void);
             }
 
-            let downside_price = if let Some(stop_expr) = stop_expr {
-                self.eval_expr(stop_expr)?.as_f64().unwrap_or(f64::NAN)
-            } else if let Some(loss_expr) = loss_expr {
-                let loss_ticks = self.eval_expr(loss_expr)?.as_f64().unwrap_or(f64::NAN);
+            let downside_price = if let Some(stop_price) = stop {
+                stop_price
+            } else if let Some(loss_ticks) = loss {
                 let mintick = self.request_environment.chart().min_tick();
                 let Some(loss_price) = self
                     .strategy_broker
@@ -1161,11 +1154,9 @@ impl<'a> HistoricalRuntime<'a> {
                 return Ok(PineValue::Void);
             };
 
-            let upside_price = if let Some(limit_expr) = limit_expr {
-                self.eval_expr(limit_expr)?.as_f64().unwrap_or(f64::NAN)
-            } else if let Some(profit_expr) = profit_expr {
-                let profit_ticks =
-                    self.eval_strategy_profit_ticks(profit_expr, extra_profit_expr)?;
+            let upside_price = if let Some(limit_price) = limit {
+                limit_price
+            } else if let Some(profit_ticks) = profit {
                 let mintick = self.request_environment.chart().min_tick();
                 let Some(profit_price) = self
                     .strategy_broker
@@ -1206,8 +1197,7 @@ impl<'a> HistoricalRuntime<'a> {
                 ),
                 (true, true) => {}
             }
-        } else if let Some(stop_expr) = stop_expr {
-            let stop_price = self.eval_expr(stop_expr)?.as_f64().unwrap_or(f64::NAN);
+        } else if let Some(stop_price) = stop {
             self.place_exit_stop_quantity(
                 id,
                 from_entry,
@@ -1216,8 +1206,7 @@ impl<'a> HistoricalRuntime<'a> {
                 self.bars,
                 metadata.clone(),
             );
-        } else if let Some(limit_expr) = limit_expr {
-            let limit_price = self.eval_expr(limit_expr)?.as_f64().unwrap_or(f64::NAN);
+        } else if let Some(limit_price) = limit {
             self.place_exit_limit_quantity(
                 id,
                 from_entry,
@@ -1226,8 +1215,7 @@ impl<'a> HistoricalRuntime<'a> {
                 self.bars,
                 metadata.clone(),
             );
-        } else if let Some(profit_expr) = profit_expr {
-            let profit_ticks = self.eval_strategy_profit_ticks(profit_expr, extra_profit_expr)?;
+        } else if let Some(profit_ticks) = profit {
             let mintick = self.request_environment.chart().min_tick();
             if from_entry.is_empty() {
                 self.strategy_broker
@@ -1250,8 +1238,7 @@ impl<'a> HistoricalRuntime<'a> {
                 bar_index: self.bars,
                 metadata: metadata.clone(),
             });
-        } else if let Some(loss_expr) = loss_expr {
-            let loss_ticks = self.eval_expr(loss_expr)?.as_f64().unwrap_or(f64::NAN);
+        } else if let Some(loss_ticks) = loss {
             let mintick = self.request_environment.chart().min_tick();
             if from_entry.is_empty() {
                 self.strategy_broker

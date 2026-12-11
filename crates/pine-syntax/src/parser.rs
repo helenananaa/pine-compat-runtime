@@ -77,24 +77,38 @@ impl Parser {
     }
 
     fn parse(mut self) -> Parse {
-        let directives: Vec<_> = self
-            .tokens
-            .iter()
-            .filter_map(|token| match token.kind {
-                TokenKind::VersionDirective(version) => Some(VersionDecl {
+        // A version annotation is a comment to the statement grammar, so it
+        // may sit anywhere, including inside a block or a wrapped call.
+        let mut directives = Vec::new();
+        self.tokens.retain(|token| match token.kind {
+            TokenKind::VersionDirective(version) => {
+                directives.push(VersionDecl {
                     version,
                     span: token.span,
-                }),
-                _ => None,
-            })
-            .collect();
+                });
+                false
+            }
+            _ => true,
+        });
         let version = directives.first().copied();
-        for duplicate in directives.iter().skip(1) {
-            self.diagnostics.push(Diagnostic::error(
-                "E_LANGUAGE_VERSION_DUPLICATE",
-                "source contains more than one version directive",
-                duplicate.span,
-            ));
+        // Published TradingView scripts repeat an identical annotation, which
+        // selects the same dialect. Annotations naming different versions
+        // have no documented winner, so they stay rejected.
+        if let Some(first) = version {
+            for conflict in directives
+                .iter()
+                .skip(1)
+                .filter(|directive| directive.version != first.version)
+            {
+                self.diagnostics.push(Diagnostic::error(
+                    "E_LANGUAGE_VERSION_DUPLICATE",
+                    format!(
+                        "version directive selects Pine v{} but an earlier directive selects v{}",
+                        conflict.version, first.version
+                    ),
+                    conflict.span,
+                ));
+            }
         }
         self.source_version = version.as_ref().map_or(1, |version| version.version);
         let mut statements = Vec::new();
@@ -104,11 +118,6 @@ impl Parser {
             if self.at(TokenKind::Eof) {
                 break;
             }
-            if matches!(self.current().kind, TokenKind::VersionDirective(_)) {
-                self.bump();
-                continue;
-            }
-
             match self.parse_stmt() {
                 Some(statement) => statements.push(statement),
                 None => self.recover_stmt(),

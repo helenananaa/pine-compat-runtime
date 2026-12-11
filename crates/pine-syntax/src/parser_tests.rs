@@ -57,7 +57,7 @@ fn accepts_exact_version_directive_after_leading_comments_and_whitespace() {
 }
 
 #[test]
-fn rejects_duplicate_version_directives_with_focused_diagnostic() {
+fn rejects_conflicting_version_directives_with_focused_diagnostic() {
     let parsed = parse("//@version=5\n//@version = 6\nindicator(\"Demo\")\n");
 
     assert_eq!(
@@ -67,6 +67,92 @@ fn rejects_duplicate_version_directives_with_focused_diagnostic() {
             .map(|diagnostic| diagnostic.code.as_str())
             .collect::<Vec<_>>(),
         vec!["E_LANGUAGE_VERSION_DUPLICATE"]
+    );
+    assert_eq!(
+        parsed.diagnostics[0].message,
+        "version directive selects Pine v6 but an earlier directive selects v5"
+    );
+    assert_eq!(
+        parsed.program.version.map(|version| version.version),
+        Some(5)
+    );
+}
+
+#[test]
+fn accepts_repeated_identical_version_directives() {
+    let single = parse("//@version=5\nindicator(\"Demo\")\nplot(close)\n");
+    assert!(single.diagnostics.is_empty(), "{:?}", single.diagnostics);
+
+    for source in [
+        "//@version=5\n//@version=5\nindicator(\"Demo\")\nplot(close)\n",
+        "// license\n//@version=5\nindicator(\"Demo\")\n// @version = 5\nplot(close)\n",
+        "//@version=5\nindicator(\"Demo\")\n//@version=5\n\n//@version=5\nplot(close)\n",
+    ] {
+        let parsed = parse(source);
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "{source}\n{:?}",
+            parsed.diagnostics
+        );
+        assert_eq!(
+            parsed.program.version.map(|version| version.version),
+            Some(5),
+            "{source}"
+        );
+        assert_eq!(
+            parsed.program.statements.len(),
+            single.program.statements.len(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn version_directive_inside_block_or_call_is_a_comment_to_statements() {
+    // These sources contain no numeric literals, so dropping digits from the
+    // debug rendering compares the trees without their spans.
+    fn shape(parsed: &Parse) -> String {
+        format!("{:?}", parsed.program.statements)
+            .chars()
+            .filter(|character| !character.is_ascii_digit())
+            .collect()
+    }
+
+    let plain = parse(
+        "//@version=5\nindicator(\"Demo\")\nif close > open\n    plot(close)\nplot(\n     open)\n",
+    );
+    assert!(plain.diagnostics.is_empty(), "{:?}", plain.diagnostics);
+
+    let annotated = parse(
+        "//@version=5\nindicator(\"Demo\")\nif close > open\n    plot(close)\n    //@version=5\nplot(\n     //@version=5\n     open)\n",
+    );
+    assert!(
+        annotated.diagnostics.is_empty(),
+        "{:?}",
+        annotated.diagnostics
+    );
+    assert_eq!(annotated.program.statements.len(), 3);
+    assert_eq!(shape(&annotated), shape(&plain));
+}
+
+#[test]
+fn reports_only_version_directives_that_conflict_with_the_first() {
+    let source = "//@version=5\n//@version=5\n//@version=6\nindicator(\"Demo\")\n//@version=4\n";
+    let parsed = parse(source);
+
+    assert_eq!(
+        parsed
+            .diagnostics
+            .iter()
+            .map(|diagnostic| &source[diagnostic.span.start..diagnostic.span.end])
+            .collect::<Vec<_>>(),
+        vec!["//@version=6", "//@version=4"]
+    );
+    assert!(
+        parsed
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code == "E_LANGUAGE_VERSION_DUPLICATE")
     );
     assert_eq!(
         parsed.program.version.map(|version| version.version),

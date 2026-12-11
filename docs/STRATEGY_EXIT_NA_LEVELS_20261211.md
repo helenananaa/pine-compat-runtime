@@ -74,11 +74,28 @@ orders、trades、position、equity、alerts 和 plots，同时要求没有诊�
 
 验证在 GitHub Actions CI 上完成，本机没有编译。
 
+### 私有语料回归复测
+
+语料是一份私有快照，包含项目 fixtures 和 `.local` 研究资料，以及 TradingView 原生
+参考输出，采集于 2026-12-11。复测在 GitHub Actions 上进行：main（`b9666e36`）和本
+分支（`eb3910ea`）各编译一版 CLI，在同一份固定种子的 1,000 根合成 1 分钟 K 线上，
+运行快照里全部 828 个唯一策略脚本。
+
+- 两版都是 724 个可执行、693 个运行完成；其中 481 个下过单，336 个有成交。
+- 两版的 strategy 输出和 plots 按 JSON 哈希逐个比较，**0 处不同**。诊断也相同：
+  `E_STRATEGY_MARGIN` 15 个、`E_STRATEGY_EXIT_QTY` 1 个。
+- 三个 TradingView 原生对照案例两版都通过：AlphaTrend（BTC 日线）、Bitduke
+  （ETH 日线）、SSL Hybrid（ETH 日线）。SSL Hybrid 使用
+  `stop=strategy.position_avg_price`。
+
+这批脚本在 main 上本来就没有 `E_STRATEGY_EXIT_PRICE/TICKS`，因此这次复测只能证明
+没有回归，不能证明修复对那 174/61 份的效果。
+
 ## 局限
 
 - 这 174 份和 61 份原始源码保存在另一台 Windows 机器上
-  （`E:\projects\pine-interpreter`），本仓库只有源码哈希和诊断计数，本次没有重跑
-  全库。预计 `E_STRATEGY_EXIT_PRICE` 降到 0 或接近 0；`E_STRATEGY_EXIT_TICKS` 剩下
+  （`E:\projects\pine-interpreter`），本仓库只有源码哈希和诊断计数；上面的私有快照
+  也不包含它们（按 SHA-256 无一命中）。本次没有重跑全库。预计 `E_STRATEGY_EXIT_PRICE` 降到 0 或接近 0；`E_STRATEGY_EXIT_TICKS` 剩下
   的应是负 tick 距离这类真实非法值。需要用
   `scripts/retest_saved_strategy_library.py` 在那台机器上重跑确认，并检查
   orders/trades 数量的变化。

@@ -11520,30 +11520,40 @@ if bar_index == 1
 }
 
 #[test]
-fn strategy_exit_bracket_invalid_downside_price_preempts_upside_tick_diagnostic() {
-    let source = SourceFile::new(
-        "strategy_exit_bracket_invalid_order.pine",
-        r#"strategy("exit")
-if bar_index == 0
-    strategy.entry("L", strategy.long, qty=2)
-if bar_index == 1
-    strategy.exit("XB", "L", stop=close / (close - close), profit=0)
-"#,
-    );
-    let analysis = analyze_source(&source);
-    assert!(
-        analysis.diagnostics.is_empty(),
-        "{:?}",
-        analysis.diagnostics
-    );
+fn strategy_exit_bracket_na_downside_price_leaves_the_upside_tick_leg() {
+    let run = |levels: &str| {
+        let source = SourceFile::new(
+            "strategy_exit_bracket_na_downside.pine",
+            format!(
+                "strategy(\"exit\")\nif bar_index == 0\n    strategy.entry(\"L\", strategy.long, qty=2)\nif bar_index == 1\n    strategy.exit(\"XB\", \"L\", {levels})\n"
+            ),
+        );
+        let analysis = analyze_source(&source);
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        run_historical(
+            &analysis.hir.expect("HIR"),
+            &[bar(100.0), bar(100.0), bar_ohlc(100.0, 101.0, 99.0, 100.0)],
+        )
+        .expect("runtime result")
+        .strategy
+        .expect("strategy output")
+    };
 
-    let result = run_historical(&analysis.hir.expect("HIR"), &[bar(100.0), bar(100.0)])
-        .expect("runtime result");
-    let strategy = result.strategy.expect("strategy output");
+    // Division by zero is Pine na, so the stop level is unspecified rather
+    // than invalid, and the call places the profit leg alone.
+    let with_na_stop = run("stop=close / (close - close), profit=0");
+    assert_eq!(with_na_stop, run("profit=0"));
+    assert_eq!(with_na_stop.trades.len(), 1);
+    assert!(with_na_stop.diagnostics.is_empty());
 
-    assert!(strategy.trades.is_empty());
-    assert_eq!(strategy.diagnostics.len(), 1);
-    assert_eq!(strategy.diagnostics[0].code, "E_STRATEGY_EXIT_PRICE");
+    let invalid_profit = run("stop=close / (close - close), profit=-1");
+    assert!(invalid_profit.trades.is_empty());
+    assert_eq!(invalid_profit.diagnostics.len(), 1);
+    assert_eq!(invalid_profit.diagnostics[0].code, "E_STRATEGY_EXIT_TICKS");
 }
 
 #[test]

@@ -264,12 +264,15 @@ change the current analysis `schemaVersion: 5` or runtime `schemaVersion: 8`.
   exit shapes are no-ops instead.
 - `E_STRATEGY_EXIT_MINTICK`: `strategy.exit` tick conversion requires a finite
   positive minimum tick.
-- `E_STRATEGY_EXIT_PRICE`: `strategy.exit` price argument is not finite.
+- `E_STRATEGY_EXIT_PRICE`: `strategy.exit` price argument is not finite. A
+  price that evaluates to Pine `na` is unspecified, exactly like an omitted
+  argument, and does not raise this code.
 - `E_STRATEGY_EXIT_QTY`: `strategy.exit` quantity is not finite and positive.
 - `E_STRATEGY_EXIT_QTY_PERCENT`: `strategy.exit` percent quantity is not finite
   and positive.
 - `E_STRATEGY_EXIT_TICKS`: `strategy.exit` tick distance is not finite and
-  positive.
+  positive. A tick distance that evaluates to Pine `na` is unspecified and does
+  not raise this code.
 - `E_MAGNIFIER_DUPLICATE_CHART_BAR`: host magnifier input repeats the same
   chart bar index.
 - `E_MAGNIFIER_DUPLICATE_TICK`: host magnifier ticks for a chart bar repeat a

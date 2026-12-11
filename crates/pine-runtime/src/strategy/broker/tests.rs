@@ -5425,6 +5425,31 @@ fn full_close_cancels_remaining_multiple_pending_exits() {
 }
 
 #[test]
+fn full_close_cancels_exits_placed_without_from_entry() {
+    let mut broker = broker_with_long_entry();
+    broker.place_exit_limit_qty_percent("XL".to_owned(), String::new(), 150.0, 50.0, 0);
+    broker.place_exit_stop_qty_percent("XS".to_owned(), String::new(), 50.0, 50.0, 0);
+    assert!(pending_exit_count(&broker) > 0);
+
+    broker.close_long("L".to_owned(), 1, 20, 110.0);
+
+    assert_eq!(broker.position_size, 0.0);
+    assert_eq!(pending_exit_count(&broker), 0);
+    assert_eq!(deferred_relative_exit_count(&broker), 0);
+}
+
+#[test]
+fn partial_close_keeps_exits_placed_without_from_entry() {
+    let mut broker = broker_with_long_entry();
+    broker.place_exit_limit_qty_percent("XL".to_owned(), String::new(), 150.0, 50.0, 0);
+
+    broker.close_long_qty("L".to_owned(), 1, 20, 110.0, 1.0);
+
+    assert_eq!(broker.position_size, 1.0);
+    assert_eq!(pending_exit_ids(&broker), ["XL"]);
+}
+
+#[test]
 fn omitted_quantity_exit_replaces_explicit_reservation_pool() {
     let mut broker = broker_with_long_entry();
     broker.place_exit_stop_qty("XS".to_owned(), "L".to_owned(), 95.0, 0.5, 0);

@@ -519,6 +519,11 @@ impl BrokerState {
 
         if qty >= self.position_size.abs() {
             self.cancel_exit_for_entry(&id);
+            // An exit without `from_entry` covers the entries that were open
+            // when it was placed. Once the position is flat it has nothing
+            // left to close, so cancel it as strategy.close_all does rather
+            // than let it bind to a later entry.
+            self.cancel_exit_for_entry("");
         } else {
             self.drop_exits_for_closed_trade_keys(&allocations);
         }

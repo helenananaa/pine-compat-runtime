@@ -73,6 +73,61 @@ fn price_volume_trend_alias_is_v4_only_and_preserves_value_shadowing() {
 }
 
 #[test]
+fn legacy_volume_variable_aliases_follow_documented_versions_and_shadowing() {
+    // TradingView's v3 reference lists `accdist`; the other five appear only
+    // in the v4 reference, like `pvt`.
+    let bars = [
+        bar_ohlcv(10.0, 12.0, 9.0, 11.0, 100.0),
+        bar_ohlcv(11.0, 13.0, 10.0, 12.5, 150.0),
+        bar_ohlcv(12.5, 14.0, 11.0, 11.5, 120.0),
+        bar_ohlcv(11.5, 12.0, 10.0, 10.5, 90.0),
+        bar_ohlcv(10.5, 13.0, 10.5, 12.8, 200.0),
+    ];
+    let plotted = |program: &pine_ir::HirProgram| {
+        run_historical(program, &bars)
+            .unwrap()
+            .plots
+            .into_iter()
+            .map(|plot| plot.values)
+            .collect::<Vec<_>>()
+    };
+    for (name, first_version) in [
+        ("accdist", 3),
+        ("iii", 4),
+        ("nvi", 4),
+        ("pvi", 4),
+        ("wad", 4),
+        ("wvad", 4),
+    ] {
+        let expected = plotted(&compile(&format!(
+            "//@version=5\nindicator(\"{name}\")\nplot(ta.{name})\nplot(ta.{name}[1])\n"
+        )));
+        assert!(
+            expected[0].iter().any(|value| value.as_f64().is_some()),
+            "{name} plots values"
+        );
+        for version in first_version..=4 {
+            let legacy = compile(&format!(
+                "//@version={version}\nstudy(\"{name}\")\nplot({name})\nplot({name}[1])\n"
+            ));
+            assert_eq!(plotted(&legacy), expected, "{name} v{version}");
+        }
+        let shadow = compile(&format!(
+            "//@version=4\nstudy(\"shadow\")\n{name}=5\nplot({name})\n"
+        ));
+        assert_values_close(&plotted(&shadow)[0], &[5.0; 5]);
+        for version in (1..first_version).chain([5, 6]) {
+            let declaration = if version < 5 { "study" } else { "indicator" };
+            let analysis = analyze_source(&SourceFile::new(
+                "version.pine",
+                format!("//@version={version}\n{declaration}(\"version\")\nplot({name})\n"),
+            ));
+            assert!(analysis.hir.is_none(), "{name} v{version}");
+        }
+    }
+}
+
+#[test]
 fn legacy_order_directions_preserve_net_orders_and_default_sizing() {
     for version in [2, 3, 4] {
         for (long, short) in [("true", "false"), ("1", "0"), ("long=true", "long=false")] {

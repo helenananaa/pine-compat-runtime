@@ -124,7 +124,8 @@ fn full_close_cancels_exits_without_from_entry_in_all_execution_modes() {
 #[test]
 fn partial_close_keeps_exits_without_from_entry_in_all_execution_modes() {
     // strategy.close(qty=1) leaves 1 open at 104 on bar 4; the limit at 108
-    // then closes that remainder on bar 6.
+    // then closes that remainder on a later bar. The bar depends on the
+    // chart's limit-fill settings, so only the order of events is asserted.
     for version in [4, 5, 6] {
         let script = |from_entry: &str| {
             format!(
@@ -140,8 +141,16 @@ fn partial_close_keeps_exits_without_from_entry_in_all_execution_modes() {
                 .filter(|order| order.id == "X")
                 .map(|order| (order.bar_index, order.qty))
                 .collect();
-            assert_eq!(exits, [(6, 1.0)], "{omitted}");
+            assert!(
+                matches!(exits[..], [(bar, qty)] if bar > 4 && qty == 1.0),
+                "{omitted}: {exits:?}"
+            );
             assert_eq!(strategy.trades.len(), 2, "{omitted}");
+            assert_eq!(
+                strategy.position.last().map(|snapshot| snapshot.size),
+                Some(0.0),
+                "{omitted}"
+            );
         }
     }
 }

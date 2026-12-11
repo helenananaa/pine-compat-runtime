@@ -1,6 +1,6 @@
 use super::PineDialect;
 
-pub const LEGACY_TRANSLATOR_REVISION: u32 = 40;
+pub const LEGACY_TRANSLATOR_REVISION: u32 = 41;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum LegacyRuleKind {
@@ -118,6 +118,7 @@ pub const LEGACY_RULES: &[LegacyRule] = &[
         kind: LegacyRuleKind::ExactFunctionAlias,
         support: LegacyRuleSupport::Supported,
     },
+    exact_symbol("accdist", "ta.accdist", PineDialect::V3, PineDialect::V4),
     LegacyRule {
         source_name: "acos",
         canonical_name: Some("math.acos"),
@@ -447,6 +448,7 @@ pub const LEGACY_RULES: &[LegacyRule] = &[
         kind: LegacyRuleKind::FocusedExpression,
         support: LegacyRuleSupport::Supported,
     },
+    exact_symbol("iii", "ta.iii", PineDialect::V4, PineDialect::V4),
     LegacyRule {
         source_name: "input",
         canonical_name: Some("input"),
@@ -706,6 +708,7 @@ pub const LEGACY_RULES: &[LegacyRule] = &[
     ),
     exact_symbol("n", "bar_index", PineDialect::V1, PineDialect::V3),
     exact_symbol("navy", "color.navy", PineDialect::V1, PineDialect::V3),
+    exact_symbol("nvi", "ta.nvi", PineDialect::V4, PineDialect::V4),
     exact_symbol("obv", "ta.obv", PineDialect::V1, PineDialect::V4),
     LegacyRule {
         source_name: "offset",
@@ -858,6 +861,7 @@ pub const LEGACY_RULES: &[LegacyRule] = &[
         support: LegacyRuleSupport::Supported,
     },
     exact_symbol("purple", "color.purple", PineDialect::V1, PineDialect::V3),
+    exact_symbol("pvi", "ta.pvi", PineDialect::V4, PineDialect::V4),
     exact_symbol("pvt", "ta.pvt", PineDialect::V4, PineDialect::V4),
     exact_function("random", "math.random"),
     exact_symbol("red", "color.red", PineDialect::V1, PineDialect::V3),
@@ -1078,6 +1082,7 @@ pub const LEGACY_RULES: &[LegacyRule] = &[
         kind: LegacyRuleKind::ExactFunctionAlias,
         support: LegacyRuleSupport::Supported,
     },
+    exact_symbol("wad", "ta.wad", PineDialect::V4, PineDialect::V4),
     exact_symbol(
         "wednesday",
         "dayofweek.wednesday",
@@ -1094,6 +1099,7 @@ pub const LEGACY_RULES: &[LegacyRule] = &[
         support: LegacyRuleSupport::Supported,
     },
     exact_function("wpr", "ta.wpr"),
+    exact_symbol("wvad", "ta.wvad", PineDialect::V4, PineDialect::V4),
     exact_symbol("yellow", "color.yellow", PineDialect::V1, PineDialect::V3),
 ];
 

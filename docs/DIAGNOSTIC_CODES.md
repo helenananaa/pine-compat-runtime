@@ -39,8 +39,9 @@ improved over time, but codes should remain stable once published.
   v5. This check is declaration-specific: named arguments and qualified members
   remain valid, and native tuple/for-in binding exceptions are preserved except
   for the grammar keyword `in`. Pine v1-v4 retain their legacy names.
-- `E_LANGUAGE_VERSION_DUPLICATE`: more than one recognized `//@version=N`
-  directive, including the spaced-equals compatibility form, was found.
+- `E_LANGUAGE_VERSION_DUPLICATE`: a recognized `//@version=N` directive,
+  including the spaced-equals compatibility form, names a different version
+  than the first directive. Repeating the same version is accepted.
 
 ## Semantic Analysis
 

@@ -91,13 +91,52 @@ orders、trades、position、equity、alerts 和 plots，同时要求没有诊�
 这批脚本在 main 上本来就没有 `E_STRATEGY_EXIT_PRICE/TICKS`，因此这次复测只能证明
 没有回归，不能证明修复对那 174/61 份的效果。
 
+### 原始 174/61 份复测
+
+这 174 份和 61 份原始第三方源码后来整理进了私有语料。规范化后共 235 份，原始文件
+238 份，两组之间没有交集。复测条件与 10-29 相同：冻结的 512 根合成 K 线（SHA-256
+`d71c8d58…`）、`V-BTC-SPOT`、1 分钟、默认参数。复测在 GitHub Actions 上进行，对比
+修复前的 main（`b9666e36`）和合并后的 main（`51fd6a34`）。
+
+| 指标 | 修复前 | 修复后 |
+| --- | ---: | ---: |
+| 带 `E_STRATEGY_EXIT_PRICE` 的源码 | 174 | **0** |
+| `E_STRATEGY_EXIT_PRICE` 出现次数 | 65,675 | 0 |
+| 带 `E_STRATEGY_EXIT_TICKS` 的源码 | 61 | **2** |
+| `E_STRATEGY_EXIT_TICKS` 出现次数 | 28,894 | 446 |
+| 没有任何诊断的源码（共 235） | 0 | 223 |
+| 其中 174 份批次 | 0 | 165 |
+
+修复前的结果在全部 235 份上与 10-29 修复后的历史诊断和输出数量一致（0 处差异），
+说明复测条件确实复现了当时的环境。
+
+完整策略输出（orders、trades、position、equity、alerts，不含 diagnostics）按规范化
+哈希比较：
+
+- **232 份完全相同**。174 份批次里没有任何输出变化：这批被丢弃的调用里没有会产生
+  成交的有效腿，修复后只是诊断消失。
+- **3 份变化，都来自 61 份 tick 批次**，都是之前被连带丢掉的有效腿现在生效了：
+
+  | 写法 | orders/trades 前 → 后 |
+  | --- | --- |
+  | `profit` 按首次信号前一直为 `na` 的价格计算 | 202/180 → 394/201 |
+  | 固定 `profit`，`loss` 是从未赋值的 `var float … = na` | 12/11 → 24/12 |
+  | 用 `x >= 1 ? x : na` 关闭某条腿 | 18/9 → 34/17 |
+
+剩下的诊断都是真实的非法值或分类变化：
+
+- 2 份仍报 `E_STRATEGY_EXIT_TICKS`（各 223 次，前后不变）。它们把 `trail_offset`
+  写成持仓均价的负数倍，偏移为负，属于非法输入。
+- 1 份有 26 次调用从 `E_STRATEGY_EXIT_TICKS` 变为 `E_STRATEGY_EXIT_QTY`。原先 `na`
+  tick 先拦下了调用；现在调用继续往下走，被它本身非法的数量拦下，输出不变。
+- 其余诊断前后一致：`E_STRATEGY_EXIT_QTY` 6 份、`E_STRATEGY_MARGIN` 3 份、
+  `E_STRATEGY_PRICE` 1 份、`W_MAGNIFIER_FALLBACK` 1 份。
+
 ## 局限
 
-- 这 174 份和 61 份原始源码保存在另一台 Windows 机器上
-  （`E:\projects\pine-interpreter`），本仓库只有源码哈希和诊断计数；上面的私有快照
-  也不包含它们（按 SHA-256 无一命中）。本次没有重跑全库。预计 `E_STRATEGY_EXIT_PRICE` 降到 0 或接近 0；`E_STRATEGY_EXIT_TICKS` 剩下
-  的应是负 tick 距离这类真实非法值。需要用
-  `scripts/retest_saved_strategy_library.py` 在那台机器上重跑确认，并检查
-  orders/trades 数量的变化。
-- 没有新的 TradingView 原生对照回执。依据是参考手册的默认值说明和 10-29 的同类
-  修复。全部价位为 `na` 时保留已有挂单的做法，尚未与 TradingView 原生行为核对。
+- 全库其余约 7,000 份源码没有重跑。它们在 10-29 没有这两类诊断，但本次改动也影响
+  少数其他路径（价位提前求值、省略 `from_entry` 且带 `qty` 的调用），这一点没有在
+  全库上确认。
+- 行情是合成数据，这些源码也没有 TradingView 原生对照。依据是参考手册的默认值
+  说明和 10-29 的同类修复。全部价位为 `na` 时保留已有挂单的做法，尚未与
+  TradingView 原生行为核对。

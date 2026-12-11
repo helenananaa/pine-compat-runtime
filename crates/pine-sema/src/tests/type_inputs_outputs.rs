@@ -2466,30 +2466,45 @@ fn accepts_strategy_numeric_metadata_constant_expressions() {
 }
 
 #[test]
-fn v5_strategy_accepts_published_percent_commission_string() {
-    let analysis = analyze(
+fn v4_v5_strategies_accept_published_percent_commission_string() {
+    for source in [
+        "//@version=4\nstrategy(\"TS\", commission_type=\"percent\", commission_value=0.04)\n",
         "//@version=5\nstrategy('SSL', commission_type='percent', commission_value=0.04)\n",
-    );
-    assert!(
-        analysis.diagnostics.is_empty(),
-        "{:?}",
-        analysis.diagnostics
-    );
-    assert_eq!(
-        analysis
-            .hir
-            .expect("v5 strategy HIR")
-            .strategy_settings
-            .commission,
-        Some(pine_ir::StrategyCommission::Percent(0.04))
-    );
+    ] {
+        let analysis = analyze(source);
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{source}: {:?}",
+            analysis.diagnostics
+        );
+        assert_eq!(
+            analysis
+                .hir
+                .expect("strategy HIR")
+                .strategy_settings
+                .commission,
+            Some(pine_ir::StrategyCommission::Percent(0.04)),
+            "{source}"
+        );
+    }
 
-    let v6 = analyze("//@version=6\nstrategy('SSL', commission_type='percent')\n");
-    assert!(
-        v6.diagnostics
-            .iter()
-            .any(|item| item.code == "E_CALL_ARG_VALUE")
-    );
+    // Other spellings and versions without evidence stay rejected.
+    for source in [
+        "//@version=3\nstrategy(\"TS\", commission_type=\"percent\")\n",
+        "//@version=6\nstrategy('SSL', commission_type='percent')\n",
+        "//@version=4\nstrategy(\"TS\", commission_type=\"cash_per_order\")\n",
+        "//@version=5\nstrategy('SSL', commission_type='Percent')\n",
+    ] {
+        let analysis = analyze(source);
+        assert!(
+            analysis
+                .diagnostics
+                .iter()
+                .any(|item| item.code == "E_CALL_ARG_VALUE"),
+            "{source}: {:?}",
+            analysis.diagnostics
+        );
+    }
 }
 
 #[test]

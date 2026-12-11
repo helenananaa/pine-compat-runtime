@@ -193,7 +193,16 @@ impl Analyzer {
                                     as fn(f64) -> pine_ir::StrategyCommission,
                             );
                         }
-                        "percent" if self.legacy.dialect() == PineDialect::V5 => {
+                        // Published v4 and v5 strategies spell the percent
+                        // commission as a string literal, and TradingView
+                        // reports it as a percent commission. Other versions
+                        // have no evidence yet.
+                        "percent"
+                            if matches!(
+                                self.legacy.dialect(),
+                                PineDialect::V4 | PineDialect::V5
+                            ) =>
+                        {
                             commission_constructor = Some(
                                 pine_ir::StrategyCommission::Percent
                                     as fn(f64) -> pine_ir::StrategyCommission,

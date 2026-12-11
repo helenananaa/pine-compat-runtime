@@ -49,3 +49,22 @@
 
 - `crates/pine-sema/src/tests/type_inputs_outputs.rs`：v4 双引号和 v5 单引号写法都得到 `StrategyCommission::Percent(0.04)`；v3、v6、`"cash_per_order"`、`'Percent'` 都报 `E_CALL_ARG_VALUE`。
 - `crates/pine-runtime/tests/strategy_percent_commission_string.rs`：v4 和 v5 用两种引号写 `"percent"`，在四种执行模式下公开输出都与写 `strategy.commission.percent` 的源码相同。交易利润也比不收佣金时少 1 以上，说明佣金确实被扣除。
+
+### 云端复测
+
+用同一份 7,255 份策略库（512 根合成 K 线，`V-BTC-SPOT`、1 分钟、默认参数），在云端分别跑 main（`79d1683b`）和本分支（`01605914`），逐份比较完整运行输出：
+
+| 指标 | main | 本分支 |
+| --- | ---: | ---: |
+| 编译准入 | 6,242 | 6,254 |
+| `runtime_passed` | 5,445 | 5,455 |
+| 缺少执行时钟（`missing_execution_clock`） | 79 | 81 |
+| 首个错误是 `commission_type` 取值不受支持 | 19 | 6 |
+
+- **新增准入 12 份**：全部是写 `"percent"` 的 v4 策略，包括 Trend Surfers 和 Super Guppy。其中 10 份跑通，2 份需要宿主提供执行时钟。
+- **无副作用**：没有新增拒绝，也没有分类变化；原来已准入的 6,242 份输出全部不变。
+- **仍被拒绝的 v4 源码 1 份**：这是一份 FMZ 摘录，现在报它自己的下一个错误：`ta.lowest` 的 `length` 传了 input float（`E_CALL_ARG_TYPE`）。
+- **剩下 6 份 `commission_type` 拒绝**：
+  - 1 份 v3 的 `"percent"`；
+  - 4 份 `strategy.cash`；
+  - 1 份 `'strategy.commission_percent'`。

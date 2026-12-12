@@ -211,6 +211,28 @@ impl BrokerState {
         }
     }
 
+    // The placement mark may already satisfy a newly submitted trail.
+    // Arm it at that mark without consuming a fill on the same observation.
+    pub(crate) fn arm_new_trails_at_close(&mut self, bar_index: usize, close: f64) {
+        let direction = if self.position_size > 0.0 {
+            super::ledger::TradeDirection::Long
+        } else if self.position_size < 0.0 {
+            super::ledger::TradeDirection::Short
+        } else {
+            return;
+        };
+        for pending in self.order_book.exits_mut().iter_mut() {
+            if pending.last_update_bar_index == bar_index
+                && let PendingExitTrigger::Trailing(trail) = &mut pending.trigger
+                && trail.state == PendingTrailingState::Inactive
+                && let super::pending_exits::PendingTrailingUpdate::Persist(next) =
+                    trail.evaluate_update_for(direction, close, close)
+            {
+                *trail = next;
+            }
+        }
+    }
+
     fn apply_trailing_path_update(&mut self, key: InternalOrderKey, mark: f64) {
         let offset = {
             let Some(pending) = self

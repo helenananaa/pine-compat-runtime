@@ -286,7 +286,7 @@ impl BrokerState {
         self.snap_fill_price(price) - self.slippage_price_offset
     }
 
-    fn snap_fill_price(&self, price: f64) -> f64 {
+    pub(super) fn snap_fill_price(&self, price: f64) -> f64 {
         let Some(tick) = self.price_tick else {
             return price;
         };

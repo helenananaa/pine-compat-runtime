@@ -631,55 +631,32 @@ fn entry_leg_candidates(
             ));
         }
         (
-            PendingEntryDirection::Long,
+            direction,
             PendingEntryKind::StopLimit {
                 stop_price,
                 limit_price,
                 activated_bar_index,
             },
         ) => {
+            let (stop_extreme, limit_extreme) = match direction {
+                PendingEntryDirection::Long => (high, low),
+                PendingEntryDirection::Short => (low, high),
+            };
             if activated_bar_index.is_none()
-                && high >= *stop_price
+                && entry_stop_marketable(direction, stop_extreme, *stop_price)
                 && price_on_leg(leg, *stop_price)
             {
-                out.push(BrokerCandidate {
-                    event_kind: BrokerCandidateEvent::StopLimitActivation,
-                    phase: BrokerCandidatePhase::PathLeg,
-                    path_leg: leg.index,
-                    crossing_price: *stop_price,
-                    fill_price_or_mark: *stop_price,
-                    creation_sequence: pending.key.0,
-                    stable_order_key: pending.key,
-                    observed_generation: generation,
-                    origin: pending.origin,
-                    public_id: pending.id.clone(),
-                });
-            }
-            if let Some(activated) = *activated_bar_index
-                && stop_limit_fill_bar_eligible(activated, bar_index, path_kind, pending.direction)
-                && low <= *limit_price - verify
-                && price_on_leg(leg, *limit_price)
-            {
-                out.push(entry_fill_candidate(
-                    pending,
-                    BrokerCandidatePhase::PathLeg,
-                    leg.index,
-                    *limit_price,
-                    *limit_price,
-                    generation,
-                ));
-            }
-        }
-        (
-            PendingEntryDirection::Short,
-            PendingEntryKind::StopLimit {
-                stop_price,
-                limit_price,
-                activated_bar_index,
-            },
-        ) => {
-            if activated_bar_index.is_none() && low <= *stop_price && price_on_leg(leg, *stop_price)
-            {
+                // A marketable limit needs no retracement after activation.
+                if entry_limit_marketable(pending.direction, *stop_price, *limit_price, verify) {
+                    return vec![entry_fill_candidate(
+                        pending,
+                        BrokerCandidatePhase::PathLeg,
+                        leg.index,
+                        *stop_price,
+                        *stop_price,
+                        generation,
+                    )];
+                }
                 out.push(BrokerCandidate {
                     event_kind: BrokerCandidateEvent::StopLimitActivation,
                     phase: BrokerCandidatePhase::PathLeg,
@@ -695,7 +672,7 @@ fn entry_leg_candidates(
             }
             if activated_bar_index.is_some_and(|activated| {
                 stop_limit_fill_bar_eligible(activated, bar_index, path_kind, pending.direction)
-            }) && high >= *limit_price + verify
+            }) && entry_limit_marketable(direction, limit_extreme, *limit_price, verify)
                 && price_on_leg(leg, *limit_price)
             {
                 out.push(entry_fill_candidate(

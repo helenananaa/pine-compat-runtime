@@ -398,7 +398,7 @@ impl<'a> HistoricalRuntime<'a> {
         } else {
             let close = self.current_standard_bar.map_or(bar.close, |bar| bar.close);
             let equity = self.strategy_broker.equity_value(close);
-            self.default_order_qty(equity, close, is_long, limit.is_none() && stop.is_none())?
+            self.internal_order_qty(equity, close, is_long, limit, stop)?
                 .unwrap_or(f64::NAN)
         };
         // A zero opening size can still close an existing opposite position.
@@ -542,11 +542,12 @@ impl<'a> HistoricalRuntime<'a> {
         ) {
             let close = self.current_standard_bar.map_or(bar.close, |bar| bar.close);
             let equity = self.strategy_broker.equity_value(close);
-            self.default_order_qty(
+            self.internal_order_qty(
                 equity,
                 close,
                 matches!(&direction, PineValue::String(value) if value == "strategy.long"),
-                limit.is_none() && stop.is_none(),
+                limit,
+                stop,
             )?
             .unwrap_or(f64::NAN)
         } else {
@@ -873,7 +874,11 @@ impl<'a> HistoricalRuntime<'a> {
             loss: self.eval_optional_order_price(loss_expr)?,
             trail_price: self.eval_optional_order_price(trail_price_expr)?,
             trail_points: self.eval_optional_order_price(trail_points_expr)?,
-            trail_offset: self.eval_optional_order_price(trail_offset_expr)?,
+            // A trailing offset measures complete ticks back from an extreme.
+            // Activation distances still advance to the next reachable tick.
+            trail_offset: self
+                .eval_optional_order_price(trail_offset_expr)?
+                .map(f64::floor),
         };
         if matches!(quantity, StrategyExitQuantityArg::Percent(0.0))
             && self.strategy_broker.has_exit_target(&from_entry)
@@ -965,6 +970,24 @@ impl<'a> HistoricalRuntime<'a> {
             && profit.is_none()
             && loss.is_none()
             && !has_trailing;
+        // Partial relative exits without a named entry reserve a share of
+        // each matching trade, including trades that fill after this call.
+        if from_entry.is_empty()
+            && !matches!(quantity, StrategyExitQuantityArg::Full)
+            && (profit.is_some() || loss.is_some() || is_trailing_only)
+        {
+            return self.eval_combined_exit(
+                StrategyExitLevels {
+                    profit,
+                    trail_points,
+                    ..levels
+                },
+                id,
+                from_entry,
+                quantity,
+                metadata,
+            );
+        }
         let is_omitted_relative_single = (profit.is_some() != loss.is_some())
             && stop.is_none()
             && limit.is_none()

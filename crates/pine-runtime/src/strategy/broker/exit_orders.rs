@@ -3,8 +3,8 @@ use super::{
     exits::PendingTrailingPlacement,
     pending_exits::{
         DeferredRelativeExit, DeferredRelativeExitTrigger, ExitQuantityRequest, PendingExit,
-        PendingExitQuantity, PendingExitTrigger, PendingTrailingActivation, PendingTrailingExit,
-        PendingTrailingSpec, PendingTrailingState, TrailPointsExitSpec, TrailPriceExitSpec,
+        PendingExitQuantity, PendingExitTrigger, PendingTrailingActivation, TrailPointsExitSpec,
+        TrailPriceExitSpec,
     },
     types::InternalOrderKey,
 };
@@ -475,61 +475,25 @@ impl BrokerState {
         mintick: f64,
         bar_index: usize,
     ) {
-        let Some(activation_price_offset) = self.exit_tick_signed_offset(activation_ticks, mintick)
-        else {
-            return;
-        };
-        let Some(offset_price_distance) = self.exit_tick_price_offset(offset_ticks, mintick) else {
-            return;
-        };
         let metadata = self.take_next_exit_metadata();
-        let mut pending_exits = Vec::new();
-        for index in 0..self.trade_ledger.open_count() {
-            let Some(open_trade) = self.trade_ledger.open_at(index) else {
-                continue;
-            };
-            pending_exits.push(PendingExit {
-                key: InternalOrderKey(0),
-                id: id.clone(),
-                from_entry: open_trade.id.clone(),
-                target_trade_key: Some(open_trade.key),
-                trigger: PendingExitTrigger::Trailing(PendingTrailingExit {
-                    spec: PendingTrailingSpec {
-                        fixed_stop: None,
-                        fixed_limit: None,
-                        activation: PendingTrailingActivation::Points {
-                            ticks: activation_ticks,
-                            price: open_trade.entry_price + activation_price_offset,
-                        },
-                        offset_price_distance,
-                    },
-                    state: PendingTrailingState::Inactive,
-                }),
-                quantity: PendingExitQuantity::Full,
-                reserved_quantity: open_trade.quantity,
-                multiple_reservation: false,
-                last_update_bar_index: bar_index,
-                metadata: metadata.clone(),
-            });
-        }
-        self.order_book
-            .exits_mut()
-            .replace_all_entry_deferred_relative(DeferredRelativeExit {
-                id,
-                from_entry: String::new(),
-                trigger: DeferredRelativeExitTrigger::TrailPoints {
-                    activation_ticks,
-                    offset_ticks,
-                    mintick,
-                },
-                quantity: ExitQuantityRequest::Full,
-                last_update_bar_index: bar_index,
-                metadata,
-            });
-        if pending_exits.is_empty() {
-            return;
-        }
-        self.replace_all_exits_and_assign_oca(pending_exits);
+        self.place_combined_exit(
+            id,
+            String::new(),
+            super::CombinedExitSpec {
+                stop: None,
+                limit: None,
+                profit: None,
+                loss: None,
+                trail_price: None,
+                trail_points: Some(activation_ticks),
+                trail_offset: Some(offset_ticks),
+                mintick,
+                compare_relative: false,
+            },
+            ExitQuantityRequest::Full,
+            bar_index,
+            metadata,
+        );
     }
 
     pub(crate) fn place_exit_trail_points_qty(

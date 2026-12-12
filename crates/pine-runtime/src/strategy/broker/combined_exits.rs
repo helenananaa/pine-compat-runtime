@@ -57,7 +57,8 @@ impl BrokerState {
             }
             self.order_book
                 .exits_mut()
-                .replace_all_entry_deferred_relative(DeferredRelativeExit {
+                // Distinct exit IDs share the entry and reserve in call order.
+                .replace_or_append_deferred_relative(DeferredRelativeExit {
                     id,
                     from_entry,
                     trigger: DeferredRelativeExitTrigger::Combined(spec),
@@ -226,12 +227,24 @@ impl BrokerState {
             spec.compare_relative,
             direction == TradeDirection::Long,
         );
+        // Absolute legs in a combined order use the same directional
+        // price grid as standalone exits.
+        let stop =
+            stop.map(|price| self.snap_order_price(price, direction == TradeDirection::Short));
+        let limit =
+            limit.map(|price| self.snap_order_price(price, direction == TradeDirection::Long));
         let trigger = if let (Some(activation), Some(offset)) = (activation, spec.trail_offset) {
             PendingExitTrigger::Trailing(PendingTrailingExit {
                 spec: PendingTrailingSpec {
                     fixed_stop: stop,
                     fixed_limit: limit,
-                    activation: PendingTrailingActivation::Price(activation),
+                    activation: match (spec.trail_price, spec.trail_points) {
+                        (None, Some(ticks)) => PendingTrailingActivation::Points {
+                            ticks,
+                            price: activation,
+                        },
+                        _ => PendingTrailingActivation::Price(activation),
+                    },
                     offset_price_distance: self.exit_tick_price_offset(offset, spec.mintick)?,
                 },
                 state: PendingTrailingState::Inactive,

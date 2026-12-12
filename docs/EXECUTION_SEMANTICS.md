@@ -190,21 +190,16 @@ positive const numeric cash amount. When a supported `strategy.entry` omits
 boundary. When the host explicitly supplies chart quantity precision, the
 result is truncated to that contract grid before placing the order.
 `strategy(..., default_qty_type=strategy.percent_of_equity, default_qty_value=N)`
-accepts a positive const numeric default entry percentage. When a supported
-`strategy.entry` omits `qty`, the percent-of-equity subset calculates the
-absolute quantity once at placement time as
-`strategy.equity * N / 100 / close`, using the current supported equity and
-current close. `strategy.default_entry_qty(fill_price)` returns the same
-configured default size without placing an order: fixed sizing returns `N`,
-cash sizing returns `N / fill_price`, and percent-of-equity sizing returns
-`strategy.equity * N / 100 / fill_price`. It does not add the quantity needed
-to reverse an existing position. Direct, named, UDF, and history reads are
-supported; non-positive or non-finite prices return `na` in the price-dependent
-modes, as does non-positive or non-finite equity in percent mode. Indicator and
-requested-context use are rejected, and the helper does not expand public
-strategy JSON. Contracts, margin constraints beyond the current explicit-margin
-long and short subsets, cross-currency conversion, symbol precision rounding, and
-lot-step constraints remain unsupported.
+sets an equity percentage. When the internal broker sizes an entry or order
+without an explicit quantity, it uses the current mark as the initial price
+estimate. A long stop raises this estimate to at least the stop, then a long
+limit caps it at the tick-aligned limit. A short order inverts both comparisons.
+Orders without a limit include adverse slippage. A nonpositive estimate on a
+positive-price chart falls back to the submission mark. The budget calculation
+accounts for contract value, currency conversion, commission and quantity
+precision. A same-bar market fill can recompute size using execution equity.
+`strategy.default_entry_qty(fill_price)` uses its caller's price directly and
+does not include the additional quantity needed to reverse a position.
 `strategy(..., commission_type=strategy.commission.cash_per_contract,
 commission_value=N)` accepts a finite non-negative const numeric
 cash-per-contract commission. `strategy(...,
@@ -279,15 +274,12 @@ Short stop entries fill at the stop price when the path visits a price at or
 below the stop.
 If the first observed price satisfies both the stop and the verified limit,
 a long or short stop-limit entry can fill immediately at that price.
-Otherwise long stop-limit entries activate when the path visits a price at or
-above the stop. On a high-first bar they may fill at the limit on the same bar after
-activation when the path later visits a price at or below the limit, or below
-the configured verified limit threshold. Short and low-first stop-limit fills
-stay fail-closed until a later bar: short stop-limit entries activate when the
-path visits a price at or below the stop and fill at the limit on a later
-historical bar when the path visits a price at or above the limit, or above
-the configured verified limit threshold. Trailing activation, ratchet, and
-fill use only visited path marks.
+An intrabar stop crossing can also fill immediately at the stop if the
+verified limit is already marketable there. When a retracement is required,
+a historical long order on a high-first bar may fill on a subsequent visit
+to the verified limit. The current historical model defers short and low-first
+retracement fills until a later bar. Trailing activation, ratchet, and fill
+use only observed marks.
 Pending entries emit no public order while pending. Explicit `qty` overrides
 the declaration default. Quantity validation is independent of price levels.
 For `strategy.entry` and `strategy.order`, a finite limit or stop can be
@@ -750,13 +742,10 @@ bypass the `strategy.entry()` pyramiding limit; omitted long `qty` uses the
 configured default quantity at placement time.
 Fixture-backed stop-limit-short
 `strategy.order(id, strategy.short, qty=..., stop=stop_price, limit=limit_price)`
-orders use the supported short stop-limit model: activation occurs when the
-path visits a price at or below the stop, and the limit fill stays fail-closed
-until a later historical bar when the path visits a price at or above the
-limit or above the configured verified limit threshold. They open or increase
-short exposure while flat or already short without using the `strategy.entry()`
-pyramiding limit, and apply signed netting after stop activation and a later
-limit fill. Explicit positive `qty` is required.
+orders activate at or below the stop. A marketable limit can execute at
+activation. A short order requiring a retracement waits for a later historical
+bar at or above the verified limit. Like its long counterpart it bypasses
+entry pyramiding and applies signed netting on fill.
 Fixture-backed market
 `strategy.order(id, strategy.long, qty=...)` and
 `strategy.order(id, strategy.short, qty=...)` orders apply signed netting on the
@@ -819,9 +808,9 @@ entry price and short `loss=ticks` to a stop above it. Stage 14h accepts the
 same four one-downside/one-upside brackets on matching shorts; the stop/loss
 leg fills on `high >= stop`, the limit/profit leg fills on
 `low <= limit` minus verification offset, and both-touch prefers stop/loss.
-Stage 14i trailing shorts activate when `low <= activation`, persist
-`low + offset` as the active stop without filling that bar, ratchet that stop
-downward only, and fill later when `high >= active_stop`. Phase N adds profit-only
+A short trail activates at or below its activation price, then ratchets
+downward. A subsequent observation on the same bar can hit its stop.
+Phase N adds profit-only
 `strategy.exit(id, from_entry, profit=ticks)` and loss-only
 `strategy.exit(id, from_entry, loss=ticks)` helpers. Phase R adds the first
 bracket subset: exactly one downside leg plus one upside leg, covering
@@ -838,13 +827,13 @@ used, it resolves against the current open position size as
 fills clamp to the current position size. Omitted `qty` and omitted
 `qty_percent` keep the previous full-position behavior.
 
-Profit/loss and trailing tick arguments convert finite non-negative tick
-distances from `strategy.position_avg_price` using the host-supplied chart
-`syminfo.mintick`, then
-reuse the same pending-exit lifecycle: accepted calls are not eligible on the
-bar where they are created or replaced, and a later historical bar with
-`low <= stop/loss price` or `high >= limit/profit price` fills at the selected
-exit price. Configured limit-order verification requires supported long
+Relative distances use the host's `syminfo.mintick`. The trailing offset
+counts complete ticks back from an observed extreme. Fractional activation
+distances advance to the next reachable tick. A newly placed trail on an
+open trade can arm at the placement close. A later observation can execute
+the stop, including a gap through it at the next open. A favorable gap that
+fills a limit exit uses the open rounded to the chart price grid.
+Configured limit-order verification requires supported long
 limit/profit exit fills to move the configured number of ticks beyond the
 limit/profit price while still filling at the original limit/profit price.
 Configured slippage worsens the supported long exit fill price after trigger
@@ -852,24 +841,13 @@ selection without changing trigger conditions. Single-trigger, bracket, and
 trailing exits with explicit fixed
 `qty` or `qty_percent` can keep multiple pending reservations for different
 identities and share one reservation pool for the current matching long entry.
-Same-side touched candidates fill in placement order. When downside
-stop/loss/trailing candidates and upside limit/profit candidates are both
-touched on the same eligible bar, only downside candidates fill on that bar in
-placement order; opposite-side candidates remain pending if a long position
-remains. If both legs of one bracket are touched on the same eligible bar, that
-bracket contributes its downside stop/loss candidate. Omitted-quantity
-full-position exits still use one-effective-pending replacement behavior across
-supported single-trigger, bracket, and trailing forms, even when the
-replacement uses a different `id + from_entry` identity. A later omitted
-full-position exit clears earlier explicit fixed-`qty` or `qty_percent`
-reservations for the current matching long entry. A trailing exit activates on
-a later eligible bar when
-`high >= activation_price`, sets its active stop to `high - offset_distance`,
-and does not fill on the activation bar. On later bars, an active trailing exit
-fills first when `low <= active_stop`; otherwise the active stop ratchets upward
-and never decreases. When an inactive trailing reservation activates on the same
-bar where an upside reservation fills, the trailing reservation persists its
-active state and does not contribute a fill candidate until a later bar. A
+Path order determines which eligible price level is reached first.
+For relative exits without `from_entry`, a partial profit target and a
+trailing exit with distinct IDs can reserve different portions of the same
+trade. The trailing exit takes the remaining available quantity. Each
+deferred template is keyed by exit ID so a later entry can inherit both.
+The historical path can visit the profit level and then the trailing stop
+within the same bar. A
 filled exit appends exactly one `strategy.exit` order event with the absolute
 filled quantity, records a closed trade under the source entry id for that
 quantity, reduces or clears the current long position, and updates the normal

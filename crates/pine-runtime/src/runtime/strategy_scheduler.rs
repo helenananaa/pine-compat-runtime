@@ -825,6 +825,8 @@ impl HistoricalRuntime<'_> {
                 self.recalculate_after_fill(filled, bar.close)?;
             }
         }
+        self.strategy_broker
+            .arm_new_trails_at_close(bar_index, bar.close);
         self.trace_strategy_phase(StrategyBarPhase::ExitFills);
         self.strategy_broker
             .flatten_if_risk_blocked(bar_index, bar.time, bar.close);

@@ -355,7 +355,7 @@ impl BrokerState {
         let raw_exit_price = exit_price;
         let exit_price =
             if pending_exit_is_limit_fill(&pending_exit.trigger, direction, raw_exit_price) {
-                raw_exit_price
+                self.snap_fill_price(raw_exit_price)
             } else {
                 self.exit_fill_price(direction, raw_exit_price)
             };

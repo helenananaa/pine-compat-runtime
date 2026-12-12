@@ -162,7 +162,7 @@ impl BrokerState {
         self.snap_order_price(price, is_long == is_limit)
     }
 
-    pub(super) fn snap_order_price(&self, price: f64, round_up: bool) -> f64 {
+    pub(crate) fn snap_order_price(&self, price: f64, round_up: bool) -> f64 {
         let Some(tick) = self.price_tick else {
             return price;
         };

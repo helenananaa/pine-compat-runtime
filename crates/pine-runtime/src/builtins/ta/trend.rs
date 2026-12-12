@@ -60,7 +60,9 @@ impl<'a> HistoricalRuntime<'a> {
             .transpose()?
             .and_then(|value| value.as_i64())
             .unwrap_or(0);
-        if atr_period <= 0 {
+        // Reject unrepresentable windows before returning the warm-up
+        // seed so native and 32-bit Wasm agree.
+        if atr_period <= 0 || u32::try_from(atr_period).is_err() {
             return Ok(two_na_tuple());
         }
 
@@ -83,7 +85,12 @@ impl<'a> HistoricalRuntime<'a> {
             Some(true_range),
             atr_period,
         ) else {
-            return Ok(two_na_tuple());
+            let line = if self.bars == 0 {
+                PineValue::Float(0.0)
+            } else {
+                PineValue::Na
+            };
+            return Ok(PineValue::Tuple(vec![line, PineValue::Float(1.0)]));
         };
         let hl2 = (high + low) / 2.0;
         let basic_upper = hl2 + factor * atr;
@@ -122,13 +129,20 @@ impl<'a> HistoricalRuntime<'a> {
             Some(_) if close < lower => 1.0,
             Some(_) => -1.0,
         };
-        let supertrend = if direction < 0.0 { lower } else { upper };
+        // The first band has a zero seed even for a one-bar ATR.
+        let supertrend = if self.bars == 0 {
+            0.0
+        } else if direction < 0.0 {
+            lower
+        } else {
+            upper
+        };
 
         self.ta_state.call_state.insert(
             call_site_id,
             PineValue::Tuple(vec![
                 PineValue::Float(atr),
-                PineValue::Float(upper),
+                PineValue::Float(if self.bars == 0 { 0.0 } else { upper }),
                 PineValue::Float(lower),
                 PineValue::Float(supertrend),
             ]),

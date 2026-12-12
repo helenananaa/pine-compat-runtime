@@ -558,7 +558,7 @@ impl<'a> HistoricalRuntime<'a> {
 
     pub(crate) fn eval_rising_falling(
         &mut self,
-        _call_site_id: CallSiteId,
+        call_site_id: CallSiteId,
         args: RuntimeArgs<'_>,
         mode: RisingFallingMode,
     ) -> Result<PineValue, RuntimeError> {
@@ -571,33 +571,25 @@ impl<'a> HistoricalRuntime<'a> {
             .transpose()?
             .and_then(|value| value.as_i64())
             .unwrap_or(0);
-        if length <= 0 {
-            return Ok(PineValue::Bool(false));
+        let state = self.ta_state.trend_state.entry(call_site_id).or_default();
+        if state.bar_index != self.bars {
+            state.previous = state.current;
+            state.bar_index = self.bars;
         }
-
-        let Some(length) = usize::try_from(length).ok() else {
-            return Ok(PineValue::Bool(false));
-        };
-        let Some(current) = source.as_f64() else {
-            return Ok(PineValue::Bool(false));
-        };
-        let Some(series_id) = source_arg.series_id else {
-            return Ok(PineValue::Bool(false));
-        };
-        for offset in 1..=length {
-            let Some(previous) = self.series_store.read(series_id, offset).as_f64() else {
-                return Ok(PineValue::Bool(false));
-            };
-            let trending = match mode {
-                RisingFallingMode::Rising => current > previous,
-                RisingFallingMode::Falling => current < previous,
-            };
-            if !trending {
-                return Ok(PineValue::Bool(false));
+        let current = source.as_f64();
+        let (previous, count) = state.previous;
+        let streak = match previous.zip(current) {
+            None => count,
+            Some((previous, current)) => {
+                let trending = match mode {
+                    RisingFallingMode::Rising => current > previous,
+                    RisingFallingMode::Falling => current < previous,
+                };
+                if trending { count.saturating_add(1) } else { 0 }
             }
-        }
-
-        Ok(PineValue::Bool(true))
+        };
+        state.current = (current, streak);
+        Ok(PineValue::Bool(length > 0 && streak >= length))
     }
 
     pub(crate) fn eval_cross(

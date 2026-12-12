@@ -2266,10 +2266,10 @@ fn request_security_same_context_returns_supertrend_tuple_expression() {
     .expect("same-context ta.supertrend tuple request.security expression should run");
 
     assert_eq!(result.plots.len(), 2);
-    assert_na_prefix(&result.plots[0].values, 2);
+    assert_eq!(result.plots[0].values[0], PineValue::Float(0.0));
+    assert_eq!(result.plots[0].values[1], PineValue::Na);
     assert_values_close(&result.plots[0].values[2..], &[16.0, 16.0, 16.0, 16.0]);
-    assert_na_prefix(&result.plots[1].values, 2);
-    assert_values_close(&result.plots[1].values[2..], &[1.0, 1.0, 1.0, 1.0]);
+    assert_values_close(&result.plots[1].values, &[1.0; 6]);
 }
 
 #[test]
@@ -3047,10 +3047,10 @@ fn request_security_evaluates_provider_supertrend_tuple_in_requested_context() {
         .expect("provider ta.supertrend tuple expression should run");
 
     assert_eq!(result.plots.len(), 2);
-    assert_na_prefix(&result.plots[0].values, 2);
+    assert_eq!(result.plots[0].values[0], PineValue::Float(0.0));
+    assert_eq!(result.plots[0].values[1], PineValue::Na);
     assert_values_close(&result.plots[0].values[2..], &[16.0, 16.0, 16.0, 16.0]);
-    assert_na_prefix(&result.plots[1].values, 2);
-    assert_values_close(&result.plots[1].values[2..], &[1.0, 1.0, 1.0, 1.0]);
+    assert_values_close(&result.plots[1].values, &[1.0; 6]);
 }
 
 #[test]
@@ -3077,8 +3077,11 @@ fn request_security_aligns_provider_higher_timeframe_supertrend_tuple() {
         .expect("higher timeframe provider ta.supertrend tuple request should run");
 
     assert_eq!(result.plots.len(), 2);
-    assert_na_prefix(&result.plots[0].values, 5);
-    assert_na_prefix(&result.plots[1].values, 5);
+    assert_na_prefix(&result.plots[0].values, 2);
+    assert_values_close(&result.plots[0].values[2..4], &[0.0, 0.0]);
+    assert_eq!(result.plots[0].values[4], PineValue::Na);
+    assert_na_prefix(&result.plots[1].values, 2);
+    assert_values_close(&result.plots[1].values[2..], &[1.0; 3]);
 }
 
 #[test]
@@ -8191,7 +8194,7 @@ fn request_security_evaluates_provider_trend_flags_in_requested_context() {
 
     assert_values_close(&result.plots[0].values, &[0.0, 0.0, 0.0, 0.0, 0.0]);
     assert_values_close(&result.plots[1].values, &[0.0, 0.0, 0.0, 1.0, 1.0]);
-    assert_values_close(&result.plots[2].values, &[0.0, 0.0, 1.0, 0.0, 1.0]);
+    assert_values_close(&result.plots[2].values, &[0.0, 0.0, 1.0, 0.0, 0.0]);
     assert_values_close(&result.plots[3].values, &[0.0; 5]);
 }
 

@@ -675,10 +675,7 @@ fn implicit_v1_graph_source_order_prerequisite_matches_canonical_runtime() {
         &legacy_result.plots[0].values,
         &[0.0, 0.0, 1.0, -1.0, -1.0, 1.0],
     );
-    assert_values_close(
-        &legacy_result.plots[1].values,
-        &[0.0, 0.0, 1.0, -1.0, 0.0, 1.0],
-    );
+    assert_values_close(&legacy_result.plots[1].values, &[0.0; 6]);
 }
 
 #[test]

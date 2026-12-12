@@ -24,6 +24,15 @@ pub(crate) struct CrossCallState {
     pub(crate) previous_right: PineValue,
 }
 
+// A second evaluation on the same bar replaces the provisional result.
+// Keep the length across a missing pair without comparing across its gap.
+#[derive(Clone, Default)]
+pub(crate) struct TrendCallState {
+    pub(crate) bar_index: usize,
+    pub(crate) previous: (Option<f64>, i64),
+    pub(crate) current: (Option<f64>, i64),
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct TaRollbackState {
     pub(crate) rolling_windows: HashMap<RollingWindowKey, RollingWindowState>,
@@ -31,6 +40,7 @@ pub(crate) struct TaRollbackState {
     pub(crate) rsi_state: HashMap<CallSiteId, RsiState>,
     pub(crate) macd_state: HashMap<CallSiteId, MacdState>,
     pub(crate) call_state: HashMap<CallSiteId, PineValue>,
+    pub(crate) trend_state: HashMap<CallSiteId, TrendCallState>,
     pub(crate) cross_state: HashMap<CallSiteId, CrossCallState>,
     pub(crate) valuewhen_state: HashMap<CallSiteId, ValueWhenHistory>,
     pub(crate) vwap_call_state: HashMap<CallSiteId, VwapState>,
@@ -49,6 +59,7 @@ impl TaRollbackState {
             rsi_state,
             macd_state,
             call_state,
+            trend_state,
             cross_state,
             valuewhen_state,
             vwap_call_state,
@@ -60,6 +71,7 @@ impl TaRollbackState {
         rsi_state.clone_from(&checkpoint.rsi_state);
         macd_state.clone_from(&checkpoint.macd_state);
         call_state.clone_from(&checkpoint.call_state);
+        trend_state.clone_from(&checkpoint.trend_state);
         cross_state.clone_from(&checkpoint.cross_state);
         valuewhen_state.clone_from(&checkpoint.valuewhen_state);
         vwap_call_state.clone_from(&checkpoint.vwap_call_state);

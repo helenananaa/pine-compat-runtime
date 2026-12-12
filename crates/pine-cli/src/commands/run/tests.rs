@@ -2661,10 +2661,12 @@ fn runs_request_bars_integration_fixture() {
     assert!(output.contains("\"values\":[20,20.5,21.25,22.125,23.0625]"));
     assert!(output.contains("\"values\":[24,32.5,37.25,40.125,42.0625]"));
     assert!(output.contains("\"values\":[16,8.5,5.25,4.125,4.0625]"));
-    assert!(output.contains(
-        "\"values\":[null,null,26.666666666666664,26.666666666666664,26.666666666666664]"
-    ));
-    assert!(output.contains("\"values\":[null,null,1,1,1]"));
+    assert!(
+        output.contains(
+            "\"values\":[0,null,26.666666666666664,26.666666666666664,26.666666666666664]"
+        )
+    );
+    assert!(output.contains("\"values\":[1,1,1,1,1]"));
     assert!(output.contains("\"values\":[null,null,null,10,10]"));
     assert!(output.contains("\"values\":[null,null,null,0,0]"));
     assert!(output.contains("\"values\":[null,null,null,null,100]"));

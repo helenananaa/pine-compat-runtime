@@ -90,8 +90,22 @@ impl BrokerState {
         Some(whole_ticks * mintick)
     }
 
+    // FIFO can close the public record of an entry before its own
+    // targets execute. Resolve the ID against the originating lots.
+    pub(super) fn exit_target_quantity(&self, entry: &str) -> f64 {
+        if entry.is_empty() || self.close_entries_rule == pine_ir::StrategyCloseEntriesRule::Any {
+            return self.open_position_size_for_entry(entry);
+        }
+        self.trade_ledger
+            .exit_lots
+            .iter()
+            .filter(|lot| lot.id == entry)
+            .map(|lot| lot.quantity)
+            .sum()
+    }
+
     pub(crate) fn has_exit_target(&self, entry: &str) -> bool {
-        self.has_open_position_for_entry(entry)
+        self.exit_target_quantity(entry) > 0.0
             || self
                 .order_book
                 .entries()
@@ -141,7 +155,7 @@ impl BrokerState {
             return;
         }
         let inactive = trigger == PendingExitTrigger::Inactive;
-        let open_entry_position_size = self.open_position_size_for_entry(&from_entry);
+        let open_entry_position_size = self.exit_target_quantity(&from_entry);
         let target_position_size = if self.position_size != 0.0 && open_entry_position_size > 0.0 {
             open_entry_position_size
         } else if let Some((_, pending_entry_quantity)) =
@@ -155,13 +169,16 @@ impl BrokerState {
         // Resolve the request independently of the available balance. A valid
         // order can wait with zero reserved units until a peer releases them.
         let mut basis = target_position_size;
-        if self.trade_ledger.open_count() == 1
-            && let Some(trade) = self.trade_ledger.open_at(0)
+        if let [trade] = self.trade_ledger.exit_lots.as_slice()
             && (from_entry.is_empty() || trade.id == from_entry)
         {
-            // An all-entry order may still attach to a later entry. Its
-            // per-trade slices skip the lots it has already consumed.
-            if !from_entry.is_empty() && trade.filled_exit_ids.contains(&id) {
+            // Per-lot exits can still attach to a later matching entry.
+            // Their sizing pass skips the lots already consumed by this ID.
+            if !from_entry.is_empty()
+                && (self.pyramiding_limit <= 1
+                    || self.close_entries_rule == pine_ir::StrategyCloseEntriesRule::Any)
+                && trade.filled_exit_ids.contains(&id)
+            {
                 return;
             }
             // Percentages refer to the entry size, even after an earlier
@@ -256,7 +273,12 @@ impl BrokerState {
         // ANY entry sizing on its existing entry-scoped allocation path.
         if (!entry.is_empty() && self.close_entries_rule == pine_ir::StrategyCloseEntriesRule::Any)
             || request == ExitQuantityRequest::Full
-            || (!entry.is_empty() && self.trade_ledger.open_count() < 2)
+            || (!entry.is_empty()
+                && self.pyramiding_limit <= 1
+                && self.trade_ledger.open_count() < 2
+                // strategy.order bypasses the pyramiding limit. Several
+                // pending limit orders can fill on the same leg.
+                && self.order_book.entries().find_by_id(entry).is_none_or(|pending|pending.enforce_pyramiding))
         {
             return (quantity, requested);
         }
@@ -268,9 +290,6 @@ impl BrokerState {
             self.quantity_rules,
             &mut slices,
         );
-        if !entry.is_empty() && slices.len() < 2 {
-            return (quantity, requested);
-        }
         let total = if self.trade_ledger.open_count() == 0 {
             requested
         } else {
@@ -286,8 +305,58 @@ impl BrokerState {
         )
     }
 
+    // Rebind existing exit calls after a new entry fills, keeping trigger
+    // priority and excluding older lots that already used this exit ID.
+    pub(super) fn expand_entry_exits(&mut self, entry: &str) {
+        let mut all_remaining = self.position_size.abs();
+        if !all_remaining.is_finite() || all_remaining == 0.0 {
+            return;
+        }
+        if !self
+            .order_book
+            .exits()
+            .iter()
+            .any(|exit| exit.from_entry.is_empty() || exit.from_entry == entry)
+        {
+            return;
+        }
+        let mut named_remaining = self.exit_target_quantity(entry);
+        for exit in self.order_book.exits_mut().iter_mut() {
+            if exit.target_trade_key.is_some() {
+                continue;
+            }
+            let remaining = if exit.from_entry.is_empty() {
+                &mut all_remaining
+            } else if exit.from_entry == entry {
+                &mut named_remaining
+            } else {
+                continue;
+            };
+            match &mut exit.quantity {
+                PendingExitQuantity::PerTrade { request, sizes, .. } => {
+                    request.sizes_for_trades(
+                        &self.trade_ledger,
+                        &exit.id,
+                        &exit.from_entry,
+                        self.quantity_rules,
+                        sizes,
+                    );
+                    exit.reserved_quantity =
+                        remaining.min(sizes.iter().map(|slice| slice.qty).sum());
+                }
+                PendingExitQuantity::Full if exit.from_entry.is_empty() => {
+                    exit.reserved_quantity = *remaining
+                }
+                _ => {}
+            }
+            *remaining = self
+                .quantity_rules
+                .remaining(*remaining, exit.reserved_quantity);
+        }
+    }
+
     pub(super) fn redistribute_exit_quantity(&mut self, entry: &str) {
-        let open = self.open_position_size_for_entry(entry);
+        let open = self.exit_target_quantity(entry);
         let size = if open > 0.0 {
             open
         } else {

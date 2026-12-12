@@ -236,26 +236,27 @@ impl OrderBook {
         members
     }
 
+    // Return whether an explicit group handled this exit. Its lifecycle
+    // is controlled by the OCA group, not by a persistent exit template.
     pub(super) fn apply_oca_after_exit_fill(
         &mut self,
         id: &str,
         from_entry: &str,
         target_trade_key: Option<u64>,
         filled_qty: f64,
-    ) {
+    ) -> bool {
         let filled = OcaMember::Exit {
             id: id.to_owned(),
             from_entry: from_entry.to_owned(),
             target_trade_key,
         };
-        let Some(group) = self.oca_membership.get(&filled).cloned() else {
-            return;
+        let Some(group) = self.oca_membership.remove(&filled) else {
+            return false;
         };
-        self.oca_membership.remove(&filled);
-        if group.oca_type != OcaType::Reduce {
-            return;
+        if group.oca_type == OcaType::Reduce {
+            let _ = self.apply_group_peer_effects(&filled, &group, Some(filled_qty));
         }
-        let _ = self.apply_group_peer_effects(&filled, &group, Some(filled_qty));
+        true
     }
 
     pub(super) fn apply_oca_after_fill(

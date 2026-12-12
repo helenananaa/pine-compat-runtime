@@ -61,9 +61,7 @@ pub(crate) use pending_closes::PendingCloseQuantity;
 use pending_entries::StopLimitEntryPlacement;
 pub(crate) use pending_entry_fills::{EntryPathTick, PathEventOutcome};
 pub(crate) use pending_exits::ExitQuantityRequest;
-use pending_exits::{
-    PendingExit, PendingExitQuantity, PendingExitSide, PendingExitTrigger, PendingTrailingUpdate,
-};
+use pending_exits::{PendingExit, PendingExitSide, PendingExitTrigger, PendingTrailingUpdate};
 pub(crate) use pending_exits::{TrailPointsExitSpec, TrailPriceExitSpec};
 use shared_history::SharedHistory;
 pub(crate) use stop_profit_brackets::StopProfitBracketSpec;
@@ -131,45 +129,12 @@ pub struct BrokerState {
 }
 
 impl BrokerState {
-    fn expand_persistent_all_entry_exit_for_new_entry(&mut self) {
-        let position_size = self.position_size;
-        if !position_size.is_finite() || position_size == 0.0 {
-            return;
-        }
-        // An all-entry exit also covers entries filled after placement.
-        // Refresh its quantities without resetting price eligibility.
-        let mut remaining = position_size.abs();
-        for exit in self.order_book.exits_mut().iter_mut() {
-            if !exit.from_entry.is_empty() || exit.target_trade_key.is_some() {
-                continue;
-            }
-            match &mut exit.quantity {
-                PendingExitQuantity::PerTrade { request, sizes, .. } => {
-                    request.sizes_for_trades(
-                        &self.trade_ledger,
-                        &exit.id,
-                        "",
-                        self.quantity_rules,
-                        sizes,
-                    );
-                    exit.reserved_quantity =
-                        remaining.min(sizes.iter().map(|slice| slice.qty).sum());
-                }
-                PendingExitQuantity::Full => {
-                    exit.reserved_quantity = remaining;
-                }
-                _ => {}
-            }
-            remaining = (remaining - exit.reserved_quantity).max(0.0);
-        }
-    }
-
     fn can_open_long_entry(&self) -> bool {
-        self.position_size >= 0.0 && self.trade_ledger.open_count() < self.pyramiding_limit
+        self.position_size >= 0.0 && self.trade_ledger.exit_lots.len() < self.pyramiding_limit
     }
 
     fn can_open_short_entry(&self) -> bool {
-        self.position_size <= 0.0 && self.trade_ledger.open_count() < self.pyramiding_limit
+        self.position_size <= 0.0 && self.trade_ledger.exit_lots.len() < self.pyramiding_limit
     }
 
     // The market-close phase runs before market entries on the same tick.
@@ -742,6 +707,7 @@ impl BrokerState {
         if self.blocked_trade_action() {
             return;
         }
+        let limit = self.snap_order_price(limit, false);
         let diagnostics = &mut self.diagnostics;
         self.order_book.with_entry_allocator(|entries, allocate| {
             entries.place_limit_long_without_pyramiding_with_metadata(
@@ -784,6 +750,7 @@ impl BrokerState {
         if self.blocked_trade_action() {
             return;
         }
+        let limit = self.snap_order_price(limit, true);
         let diagnostics = &mut self.diagnostics;
         self.order_book.with_entry_allocator(|entries, allocate| {
             entries.place_limit_short_without_pyramiding_with_metadata(
@@ -1161,7 +1128,7 @@ impl BrokerState {
         }
         // FIFO allocates a fill across lots. It must not arm a stop attached
         // to an unfilled entry against an unrelated open position.
-        self.has_open_position_for_entry(&pending.from_entry)
+        self.exit_target_quantity(&pending.from_entry) > 0.0
     }
 
     pub(crate) fn reject_entry_relative_exit_for_pending_entry(
@@ -1297,7 +1264,7 @@ impl BrokerState {
             let exit_id = pending_exit.id.clone();
             let target_trade_key = pending_exit.target_trade_key;
             let filled_qty = pending_exit.reserved_quantity.min(self.position_size.abs());
-            self.fill_pending_exit(pending_exit, bar_index, time, exit_price);
+            self.fill_pending_exit(&mut pending_exit, bar_index, time, exit_price);
             self.order_book.apply_oca_after_exit_fill(
                 &exit_id,
                 &from_entry,
@@ -1449,7 +1416,7 @@ impl BrokerState {
             }
             filled_identities.push((exit_id.clone(), from_entry.clone(), target_trade_key));
             let filled_qty = pending_exit.reserved_quantity.min(self.position_size.abs());
-            self.fill_pending_exit(pending_exit, bar_index, time, exit_price);
+            self.fill_pending_exit(&mut pending_exit, bar_index, time, exit_price);
             self.order_book.apply_oca_after_exit_fill(
                 &exit_id,
                 &from_entry,

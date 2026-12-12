@@ -285,7 +285,7 @@ impl BrokerState {
                 mark: candidate.crossing_price,
             };
         }
-        let Some(pending) = self
+        let Some(mut pending) = self
             .order_book
             .exits_mut()
             .remove_by_key(candidate.stable_order_key)
@@ -294,29 +294,30 @@ impl BrokerState {
                 mark: candidate.crossing_price,
             };
         };
-        let from_entry = pending.from_entry.clone();
-        let exit_id = pending.id.clone();
-        let target_trade_key = pending.target_trade_key;
         let filled_qty = pending.reserved_quantity.min(self.position_size.abs());
         let before = self.public_fill_event_count();
         self.fill_pending_exit(
-            pending,
+            &mut pending,
             tick.bar_index,
             tick.time,
             candidate.fill_price_or_mark,
         );
-        self.order_book.apply_oca_after_exit_fill(
-            &exit_id,
-            &from_entry,
-            target_trade_key,
+        let grouped = self.order_book.apply_oca_after_exit_fill(
+            &pending.id,
+            &pending.from_entry,
+            pending.target_trade_key,
             filled_qty,
         );
         if self.position_size == 0.0 {
             self.order_book.exits_mut().clear_all();
         } else if self.close_entries_rule == pine_ir::StrategyCloseEntriesRule::Any
-            && !self.has_open_position_for_entry(&from_entry)
+            && !self.has_open_position_for_entry(&pending.from_entry)
         {
-            self.order_book.exits_mut().clear_for_entry(&from_entry);
+            self.order_book
+                .exits_mut()
+                .clear_for_entry(&pending.from_entry);
+        } else if !grouped && self.pyramiding_limit > 1 && pending.park_for_later_entries() {
+            self.order_book.replace_or_append_exit(pending);
         }
         self.debug_assert_ledger_aggregates();
         self.bump_event_generation();
@@ -608,7 +609,7 @@ impl BrokerState {
                 self.order_book
                     .apply_oca_after_fill(filled_key, transaction_qty);
                 self.resolve_deferred_relative_exits_for_entry(&entry_id, bar_index);
-                self.expand_persistent_all_entry_exit_for_new_entry();
+                self.expand_entry_exits(&entry_id);
             } else {
                 self.order_book.exits_mut().clear_for_entry(&entry_id);
             }
@@ -647,7 +648,7 @@ impl BrokerState {
             self.order_book
                 .apply_oca_after_fill(filled_key, transaction_qty);
             self.resolve_deferred_relative_exits_for_entry(&entry_id, bar_index);
-            self.expand_persistent_all_entry_exit_for_new_entry();
+            self.expand_entry_exits(&entry_id);
         } else {
             self.order_book.exits_mut().clear_for_entry(&entry_id);
         }
@@ -967,7 +968,7 @@ impl BrokerState {
                 .order_book
                 .apply_oca_after_fill(filled_key, transaction_qty);
             self.resolve_deferred_relative_exits_for_entry(&entry_id, bar_index);
-            self.expand_persistent_all_entry_exit_for_new_entry();
+            self.expand_entry_exits(&entry_id);
             effects
         } else {
             self.order_book.exits_mut().clear_for_entry(&entry_id);

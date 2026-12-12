@@ -394,25 +394,15 @@ impl ExitQuantityRequest {
         sizes: &mut Vec<ExitSlice>,
     ) {
         sizes.clear();
-        for index in 0..ledger.open_count() {
-            let Some(trade) = ledger.open_at(index) else {
-                continue;
-            };
-            if (entry.is_empty() && trade.filled_exit_ids.iter().any(|done| done == id))
+        for trade in &ledger.exit_lots {
+            if trade.filled_exit_ids.iter().any(|done| done == id)
                 || (!entry.is_empty() && trade.id != entry)
             {
                 continue;
             }
             let qty = match self {
                 Self::Fixed(qty) => qty,
-                Self::Percent(percent) => {
-                    let basis = if ledger.open_count() == 1 {
-                        trade.original_quantity
-                    } else {
-                        trade.quantity
-                    };
-                    rules.exit_percent(basis, percent)
-                }
+                Self::Percent(percent) => rules.exit_percent(trade.original_quantity, percent),
                 Self::Full => trade.quantity,
             };
             sizes.push(ExitSlice {
@@ -456,6 +446,25 @@ impl PartialEq for PendingExit {
 }
 
 impl PendingExit {
+    // Keep a cancellable price instruction for later entries in this
+    // position. It owns no quantity until the next matching entry fills.
+    pub(super) fn park_for_later_entries(&mut self) -> bool {
+        if !matches!(
+            self.trigger,
+            PendingExitTrigger::Limit(_)
+                | PendingExitTrigger::Stop(_)
+                | PendingExitTrigger::Bracket { .. }
+        ) {
+            return false;
+        }
+        let PendingExitQuantity::PerTrade { sizes, .. } = &mut self.quantity else {
+            return false;
+        };
+        sizes.clear();
+        self.reserved_quantity = 0.0;
+        true
+    }
+
     #[allow(dead_code)]
     pub(super) fn trade_direction(&self) -> super::ledger::TradeDirection {
         super::ledger::TradeDirection::Long

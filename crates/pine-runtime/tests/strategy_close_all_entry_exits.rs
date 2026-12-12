@@ -595,3 +595,126 @@ fn partial_close_keeps_exits_without_from_entry_in_all_execution_modes() {
         }
     }
 }
+
+#[test]
+fn named_partial_exits_follow_each_new_lot_once_in_both_directions() {
+    for (side, limit, sign) in [("long", 1, 1.), ("short", 1000, -1.)] {
+        let script = format!(
+            r#"//@version=5
+strategy("Original lots",pyramiding=2)
+if bar_index==0 or bar_index==2 or bar_index==4
+    strategy.entry("A",strategy.{side},qty=bar_index==0?10:bar_index==2?8:12)
+if bar_index>=1 and bar_index<6
+    strategy.exit("P","A",qty_percent=10,limit={limit})
+    strategy.exit("Q",qty_percent=50,limit={limit})
+if bar_index==6
+    strategy.close_all()
+plot(strategy.opentrades)
+"#
+        );
+        for result in runs(&script, &bars()[..8]) {
+            let s = result.strategy.unwrap();
+            assert!(s.diagnostics.is_empty());
+            // The second entry's P and Q use 8 units as the percentage
+            // basis. FIFO routes 4 units to the oldest trade. Both entries
+            // still have unexited quantities, so the third order is blocked.
+            assert_eq!(
+                s.trades
+                    .iter()
+                    .map(|t| (t.entry_bar_index, t.exit_bar_index))
+                    .collect::<Vec<_>>(),
+                [(1, 2), (1, 2), (1, 3), (1, 3), (3, 3), (3, 7)]
+            );
+            for (t, q) in s.trades.iter().zip([1., 5., 0.8, 3.2, 0.8, 7.2]) {
+                assert!((t.qty - sign * q).abs() < 1e-10, "{t:?}");
+            }
+            assert_eq!(result.plots[0].values[3], pine_runtime::PineValue::Int(1));
+            assert_eq!(s.position.last().unwrap().size, 0.);
+        }
+    }
+}
+
+#[test]
+fn a_named_exit_can_wait_for_a_later_matching_entry_until_cancelled() {
+    for (entry, cancel, expected) in [("A", false, 2), ("A", true, 1), ("B", false, 1)] {
+        let script = format!(
+            r#"//@version=5
+strategy("Wait for entry",pyramiding=2)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=10)
+if bar_index==1
+    strategy.exit("P","A",qty_percent=10,limit=1)
+if bar_index==3 and {cancel}
+    strategy.cancel("P")
+if bar_index==4
+    strategy.entry("{entry}",strategy.long,qty=8)
+"#
+        );
+        for result in runs(&script, &bars()[..7]) {
+            let s = result.strategy.unwrap();
+            assert_eq!(s.trades.len(), expected);
+            assert_eq!(s.trades[0].qty, 1.);
+            if expected == 2 {
+                assert_eq!(s.trades[1].exit_bar_index, 5);
+                assert_eq!(s.trades[1].qty, 0.8);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_direct_close_and_an_order_free_a_slot_that_two_partial_exits_keep() {
+    for (close, position) in [
+        (r#"strategy.close("A",qty=11)"#, 14.),
+        (r#"strategy.order("M",strategy.short,qty=11)"#, 14.),
+        (r#"strategy.exit("Q","A",qty=5,limit=1)"#, 8.),
+        (r#"strategy.exit("Q","A",qty_percent=60,limit=1)"#, 7.2),
+    ] {
+        let script = format!(
+            r#"//@version=5
+strategy("Slots",pyramiding=2)
+if bar_index==0 or bar_index==2
+    strategy.entry("A",strategy.long,qty=bar_index==0?10:8)
+if bar_index==3
+    {close}
+if bar_index==5
+    strategy.entry("C",strategy.long,qty=7)
+"#
+        );
+        for result in runs(&script, &bars()[..7]) {
+            let s = result.strategy.unwrap();
+            assert!(
+                (s.position.last().unwrap().size - position).abs() < 1e-10,
+                "{close}"
+            );
+        }
+    }
+}
+
+#[test]
+fn percentage_exits_reserved_before_or_after_an_add_use_both_original_sizes() {
+    for before in [false, true] {
+        let script = format!(
+            r#"//@version=5
+strategy("Same observation",pyramiding=2)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=10)
+if bar_index==2
+    if {before}
+        strategy.exit("P","A",qty_percent=10,limit=1)
+    strategy.entry("A",strategy.long,qty=8)
+    if not {before}
+        strategy.exit("P","A",qty_percent=10,limit=1)
+if bar_index==4
+    strategy.exit("Q",qty_percent=50,limit=1)
+"#
+        );
+        for result in runs(&script, &bars()[..6]) {
+            let s = result.strategy.unwrap();
+            assert_eq!(s.trades.len(), 5);
+            for (t, q) in s.trades.iter().zip([1., 0.8, 5., 3.2, 0.8]) {
+                assert!((t.qty - q).abs() < 1e-10, "{t:?}");
+            }
+        }
+    }
+}

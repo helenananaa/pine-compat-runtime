@@ -254,6 +254,7 @@ impl BrokerState {
         self.apply_reduction_cash_and_position(
             self.contract_value(qty * current_price) - exit_commission,
             &allocations,
+            None,
             qty,
             closed_entry_commission,
             bar_index,
@@ -326,6 +327,7 @@ impl BrokerState {
         self.apply_reduction_cash_and_position(
             self.contract_value(signed_qty * current_price) - exit_commission,
             &allocations,
+            None,
             qty,
             closed_entry_commission,
             bar_index,
@@ -336,7 +338,7 @@ impl BrokerState {
 
     pub(super) fn fill_pending_exit(
         &mut self,
-        pending_exit: PendingExit,
+        pending_exit: &mut PendingExit,
         bar_index: usize,
         time: i64,
         exit_price: f64,
@@ -396,24 +398,21 @@ impl BrokerState {
             return;
         }
         let exit_commission = self.exit_commission_for_fill(qty, exit_price);
-        let exit_id = pending_exit.id;
-        if qty < self.position_size.abs() && !pending_exit.from_entry.is_empty() {
-            self.trade_ledger
-                .record_single_trade_exit(&pending_exit.from_entry, &exit_id);
-        }
-        let records = match pending_exit.quantity {
-            PendingExitQuantity::PerTrade {
-                mut sizes, queue, ..
-            } => {
-                self.trade_ledger.order_exit_slices(queue, &mut sizes);
-                if pending_exit.from_entry.is_empty() && qty < self.position_size.abs() {
-                    self.trade_ledger
-                        .record_all_entry_exit(&exit_id, &sizes, qty);
-                }
-                Some(split_exit_records(&allocations, &sizes, grid_tolerance))
+        let exit_id = &pending_exit.id;
+        let slices = match &mut pending_exit.quantity {
+            PendingExitQuantity::PerTrade { sizes, queue, .. } => {
+                self.trade_ledger.order_exit_slices(*queue, sizes);
+                Some(sizes.as_slice())
             }
-            _ => None,
+            _ => {
+                if qty < self.position_size.abs() && !pending_exit.from_entry.is_empty() {
+                    self.trade_ledger
+                        .record_single_trade_exit(&pending_exit.from_entry, exit_id);
+                }
+                None
+            }
         };
+        let records = slices.map(|sizes| split_exit_records(&allocations, sizes, grid_tolerance));
         let closed_entry_commission = {
             let mut closed_entry_commission = 0.0;
             for allocation in records.as_deref().unwrap_or(&allocations) {
@@ -478,6 +477,7 @@ impl BrokerState {
         self.apply_reduction_cash_and_position(
             self.contract_value(direction.signed_quantity(qty) * exit_price) - exit_commission,
             &allocations,
+            slices.map(|sizes| (exit_id.as_str(), sizes)),
             qty,
             closed_entry_commission,
             bar_index,

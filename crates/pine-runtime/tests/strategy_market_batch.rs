@@ -414,3 +414,66 @@ if bar_index==3
         [0.5, 0.4999, 0.0001]
     );
 }
+
+#[test]
+fn named_grid_exits_keep_their_owners_after_fifo_consumes_older_entries() {
+    // The low is visited before the close. All four limits fill on the
+    // way down. Three targets fill on the way up, leaving A's target
+    // active even though the public ledger only shows D.
+    let s = run(
+        r#"//@version=3
+strategy("Four grid orders")
+if bar_index==0
+    strategy.order("A",strategy.long,qty=1,limit=95.009)
+    strategy.order("B",strategy.long,qty=1,limit=90.009)
+    strategy.order("C",strategy.long,qty=1,limit=85.009)
+    strategy.order("D",strategy.long,qty=1,limit=80.009)
+    strategy.exit("XA","A",qty=1,limit=105)
+    strategy.exit("XB","B",qty=1,limit=95)
+    strategy.exit("XC","C",qty=1,limit=90)
+    strategy.exit("XD","D",qty=1,limit=85.001)
+if bar_index==1
+    strategy.exit("XA","A",qty=1,limit=105)
+    strategy.exit("XD","D",qty=1,limit=85.001)
+"#,
+        &[[100.; 4], [100., 100., 78., 98.], [98., 106., 97., 105.]],
+    )
+    .strategy
+    .unwrap();
+    assert!(s.diagnostics.is_empty());
+    assert_eq!(
+        s.orders.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(),
+        ["A", "B", "C", "D", "XD", "XC", "XB", "XA"]
+    );
+    assert_eq!(
+        s.trades
+            .iter()
+            .map(|t| (t.id.as_str(), t.entry_price, t.exit_price, t.exit_bar_index))
+            .collect::<Vec<_>>(),
+        [
+            ("A", 95., 85.01, 1),
+            ("B", 90., 90., 1),
+            ("C", 85., 95., 1),
+            ("D", 80., 105., 2)
+        ]
+    );
+    assert_eq!(s.position.last().unwrap().size, 0.);
+}
+
+#[test]
+fn standalone_order_limits_use_the_same_grid_as_entry_limits() {
+    for (direction, limit, expected) in [("long", 99.999, 99.99), ("short", 100.001, 100.01)] {
+        let source = format!(
+            r#"//@version=5
+strategy("Order limit")
+if bar_index==0
+    strategy.order("L",strategy.{direction},qty=1,limit={limit})
+"#
+        );
+        let s = run(&source, &[[100.; 4], [100., 101., 99., 100.]])
+            .strategy
+            .unwrap();
+        assert_eq!(s.orders.len(), 1);
+        assert_eq!(s.orders[0].price, expected);
+    }
+}

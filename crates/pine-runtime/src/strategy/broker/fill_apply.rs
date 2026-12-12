@@ -89,8 +89,6 @@ impl BrokerState {
         let alert_id = fill.id.clone();
         let alert_metadata = fill.metadata.clone();
         let open_trade = OpenTrade {
-            original_quantity: fill.qty,
-            filled_exit_ids: Vec::new(),
             extrema: Default::default(),
             key: 0,
             id: fill.id.clone(),
@@ -358,6 +356,7 @@ impl BrokerState {
             self.apply_reduction_cash_and_position(
                 close_cash,
                 &transition.closed_allocations,
+                None,
                 transition.close_quantity,
                 closed_entry_commission,
                 bar_index,
@@ -383,6 +382,11 @@ impl BrokerState {
                 opened.direction,
                 equity_on_entry,
             );
+            if !preserve_pending_entry_exits {
+                // A strategy.order fill can activate a named exit in the
+                // same price path, just like a strategy.entry fill.
+                self.expand_entry_exits(&id);
+            }
         }
 
         let public_direction = match order_direction {
@@ -425,8 +429,6 @@ impl BrokerState {
         let min_equity_before_entry = self.min_equity_before_open_trade;
         let max_equity_before_entry = self.max_equity_before_open_trade;
         let open_trade = OpenTrade {
-            original_quantity: fill.qty,
-            filled_exit_ids: Vec::new(),
             extrema: Default::default(),
             key: 0,
             id: fill.id,
@@ -454,10 +456,12 @@ impl BrokerState {
         self.record_position_snapshot(fill.bar_index);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_reduction_cash_and_position(
         &mut self,
         cash_delta: f64,
         allocations: &[super::ledger::TradeAllocation],
+        exit: Option<(&str, &[super::pending_exits::ExitSlice])>,
         qty: f64,
         closed_entry_commission: f64,
         bar_index: usize,
@@ -473,7 +477,7 @@ impl BrokerState {
         } else {
             self.open_entry_commission -= closed_entry_commission;
         }
-        self.apply_trade_allocations_and_sync_position(allocations);
+        self.apply_trade_allocations_and_sync_position(allocations, exit);
         // Include final execution prices and exit fees before advancing the
         // next position's closed-equity baseline.
         self.observe_strategy_equity_extremes(price);

@@ -397,9 +397,10 @@ impl BrokerState {
     pub(super) fn apply_trade_allocations_and_sync_position(
         &mut self,
         allocations: &[TradeAllocation],
+        exit: Option<(&str, &[super::pending_exits::ExitSlice])>,
     ) {
         self.trade_ledger
-            .apply_allocations(allocations, self.quantity_rules);
+            .apply_allocations(allocations, self.quantity_rules, exit);
         self.sync_aggregate_position_from_ledger();
     }
 }

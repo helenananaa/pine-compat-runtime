@@ -32,10 +32,20 @@ impl TradeDirection {
     }
 }
 
+// An exit belongs to its originating entry, even if FIFO books the
+// reduction against an older trade. Keep that entry's remaining size
+// and pyramiding slot separate from the public open-trade ledger.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct ExitLot {
+    pub(super) key: u64,
+    pub(super) id: String,
+    pub(super) original_quantity: f64,
+    pub(super) quantity: f64,
+    pub(super) filled_exit_ids: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct OpenTrade {
-    pub(super) original_quantity: f64,
-    pub(super) filled_exit_ids: Vec<String>,
     pub(super) extrema: super::trade_extrema::TradeExtrema,
     pub(super) key: u64,
     pub(super) id: String,
@@ -86,6 +96,7 @@ pub(super) struct TradeAllocation {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct TradeLedger {
     open_trades: Vec<OpenTrade>,
+    pub(super) exit_lots: Vec<ExitLot>,
     net_position: NetPosition,
     next_trade_key: u64,
     entry_sequence: Arc<HashMap<String, usize>>,
@@ -94,11 +105,13 @@ pub(super) struct TradeLedger {
 impl TradeLedger {
     pub(super) fn open_long(&mut self, trade: OpenTrade) {
         self.open_trades.clear();
+        self.exit_lots.clear();
         self.append_long(trade);
     }
 
     pub(super) fn open_short(&mut self, trade: OpenTrade) {
         self.open_trades.clear();
+        self.exit_lots.clear();
         self.append_short(trade);
     }
 
@@ -124,6 +137,13 @@ impl TradeLedger {
         }
         trade.key = self.next_trade_key;
         self.next_trade_key = self.next_trade_key.saturating_add(1);
+        self.exit_lots.push(ExitLot {
+            key: trade.key,
+            id: trade.id.clone(),
+            quantity: trade.quantity,
+            original_quantity: trade.quantity,
+            filled_exit_ids: Vec::new(),
+        });
         self.open_trades.push(trade);
         self.rebuild_net_position();
     }
@@ -151,9 +171,9 @@ impl TradeLedger {
         // subsequent fills enter at the tail, after the existing groups.
         sizes.sort_by_cached_key(|slice| {
             if slice.key < queue.next_key
-                && let Ok(index) = self.open_trades.binary_search_by_key(&slice.key, |t| t.key)
+                && let Ok(index) = self.exit_lots.binary_search_by_key(&slice.key, |t| t.key)
             {
-                let id = &self.open_trades[index].id;
+                let id = &self.exit_lots[index].id;
                 return (
                     entry_bucket(id, queue.mask),
                     Reverse(self.entry_sequence[id]),
@@ -163,30 +183,65 @@ impl TradeLedger {
         });
     }
 
-    // A FIFO allocation can reduce a different trade from the one that
-    // submitted the exit. Track the originating lot until it closes.
-    pub(super) fn record_all_entry_exit(
+    fn debit_exit_lots(
         &mut self,
-        id: &str,
-        slices: &[super::pending_exits::ExitSlice],
-        mut filled: f64,
+        allocations: &[TradeAllocation],
+        rules: crate::QuantityRules,
+        exit: Option<(&str, &[super::pending_exits::ExitSlice])>,
     ) {
-        for slice in slices {
-            if filled <= 0.0 {
-                break;
+        if allocations.is_empty() {
+            return;
+        }
+        let mut left: f64 = allocations.iter().map(|part| part.quantity).sum();
+        if let Some((id, sizes)) = exit {
+            for slice in sizes {
+                if left <= rules.grid_tolerance() {
+                    break;
+                }
+                if slice.qty <= 0.0 {
+                    continue;
+                }
+                if let Ok(index) = self
+                    .exit_lots
+                    .binary_search_by_key(&slice.key, |lot| lot.key)
+                {
+                    let lot = &mut self.exit_lots[index];
+                    let qty = left.min(slice.qty).min(lot.quantity);
+                    lot.quantity = rules.remaining(lot.quantity, qty);
+                    left = rules.remaining(left, qty);
+                    lot.filled_exit_ids.push(id.to_owned());
+                }
             }
-            if slice.qty <= 0.0 {
-                continue;
-            }
-            filled -= slice.qty;
-            if let Ok(index) = self.open_trades.binary_search_by_key(&slice.key, |t| t.key) {
-                self.open_trades[index].filled_exit_ids.push(id.to_owned());
+        } else {
+            // Direct closes and generic orders release the affected slots.
+            for part in allocations {
+                if let Ok(index) = self
+                    .exit_lots
+                    .binary_search_by_key(&part.trade_key, |lot| lot.key)
+                {
+                    let lot = &mut self.exit_lots[index];
+                    let qty = part.quantity.min(lot.quantity);
+                    lot.quantity = rules.remaining(lot.quantity, qty);
+                    left = rules.remaining(left, qty);
+                }
             }
         }
+        // A FIFO debit may reference a trade whose original quantity was
+        // consumed earlier. Allocate any such balance in entry order.
+        for lot in &mut self.exit_lots {
+            if left <= rules.grid_tolerance() {
+                break;
+            }
+            let qty = left.min(lot.quantity);
+            lot.quantity = rules.remaining(lot.quantity, qty);
+            left = rules.remaining(left, qty);
+        }
+        self.exit_lots
+            .retain(|lot| lot.quantity > rules.grid_tolerance());
     }
 
     pub(super) fn record_single_trade_exit(&mut self, entry: &str, id: &str) {
-        if let [trade] = self.open_trades.as_mut_slice()
+        if let [trade] = self.exit_lots.as_mut_slice()
             && trade.id == entry
             && !trade.filled_exit_ids.iter().any(|done| done == id)
         {
@@ -356,7 +411,9 @@ impl TradeLedger {
         &mut self,
         allocations: &[TradeAllocation],
         rules: crate::QuantityRules,
+        exit: Option<(&str, &[super::pending_exits::ExitSlice])>,
     ) {
+        self.debit_exit_lots(allocations, rules, exit);
         for allocation in allocations.iter().rev() {
             let Some(open_trade) = self.open_trades.get_mut(allocation.trade_index) else {
                 continue;
@@ -374,6 +431,9 @@ impl TradeLedger {
                 open_trade.quantity = rules.remaining(open_trade.quantity, allocation.quantity);
                 open_trade.entry_commission -= allocation.entry_commission;
             }
+        }
+        if self.open_trades.is_empty() {
+            self.exit_lots.clear();
         }
         self.rebuild_net_position();
     }

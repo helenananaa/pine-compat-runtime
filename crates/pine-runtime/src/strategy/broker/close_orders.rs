@@ -257,6 +257,7 @@ impl BrokerState {
         self.apply_reduction_cash_and_position(
             self.contract_value(direction.signed_quantity(qty) * price) - exit_commission,
             &allocations,
+            None,
             qty,
             0.0,
             bar_index,
@@ -410,6 +411,7 @@ impl BrokerState {
         self.apply_reduction_cash_and_position(
             self.contract_value(qty * price) - exit_commission,
             &allocations,
+            None,
             qty,
             closed_entry_commission,
             bar_index,
@@ -533,6 +535,7 @@ impl BrokerState {
         self.apply_reduction_cash_and_position(
             self.contract_value(direction.signed_quantity(qty) * price) - exit_commission,
             &allocations,
+            None,
             qty,
             closed_entry_commission,
             bar_index,

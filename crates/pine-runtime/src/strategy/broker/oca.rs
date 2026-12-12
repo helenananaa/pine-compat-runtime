@@ -209,7 +209,7 @@ impl BrokerState {
                             .map(|allocation| allocation.quantity)
                             .sum::<f64>();
                     }
-                    ledger.apply_allocations(&allocations, self.quantity_rules);
+                    ledger.apply_allocations(&allocations, self.quantity_rules, None);
                 }
                 continue;
             }
@@ -219,7 +219,7 @@ impl BrokerState {
                 .filter(|allocation| allocation.trade_key == target)
                 .map(|allocation| allocation.quantity)
                 .sum::<f64>();
-            ledger.apply_allocations(&allocations, self.quantity_rules);
+            ledger.apply_allocations(&allocations, self.quantity_rules, None);
         }
         reserved
     }

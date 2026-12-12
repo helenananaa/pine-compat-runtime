@@ -292,10 +292,17 @@ impl HistoricalFillStep {
         &[Self::MarketClosesAtOpen, Self::MarketEntriesAtOpen]
     }
 
-    fn bar_close_path() -> &'static [Self] {
-        &[
-            Self::SameBarMarketClosesAtClose,
-            Self::SameBarMarketEntriesAtClose,
+    fn bar_close_path(reversal_first: bool) -> [Self; 4] {
+        let close = Self::SameBarMarketClosesAtClose;
+        let entry = Self::SameBarMarketEntriesAtClose;
+        let (first, second) = if reversal_first {
+            (entry, close)
+        } else {
+            (close, entry)
+        };
+        [
+            first,
+            second,
             Self::SameBarLimitEntriesAtClose,
             Self::SameBarPriceExitsAtClose,
         ]
@@ -890,16 +897,20 @@ impl HistoricalRuntime<'_> {
             && self.current_bar_update_kind != crate::BarUpdateKind::Forming
         {
             self.trace_strategy_phase(StrategyBarPhase::BarCloseMarketFills);
-            let mut steps: Vec<_> = HistoricalFillStep::bar_close_path().to_vec();
-            steps.sort_by_key(|step| step.ordering_key());
-            for step in steps {
+            let historical = self.current_bar_update_kind == crate::BarUpdateKind::Historical;
+            let reversal_first = self.strategy_broker.reversal_precedes_close(bar_index);
+            for step in HistoricalFillStep::bar_close_path(reversal_first) {
                 self.strategy_scheduler.set_fill_step(step);
                 let filled = self.apply_historical_fill_step(step, bar_index, bar);
                 if filled {
                     self.strategy_broker
                         .flatten_if_risk_blocked(bar_index, bar.time, bar.close);
                 }
-                self.recalculate_after_fill(filled, bar.close)?;
+                // The regular historical close is the final script execution.
+                // Settle its orders without issuing another pass on the same close.
+                if !historical {
+                    self.recalculate_after_fill(filled, bar.close)?;
+                }
             }
         }
         self.strategy_broker

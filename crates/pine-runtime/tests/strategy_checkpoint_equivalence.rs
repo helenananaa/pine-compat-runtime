@@ -134,8 +134,8 @@ plot(fixnan(close))
     };
     let reference = compile("indicator(\"single pass\")", "");
     let checkpointed = compile(
-        "strategy(\"fill pass\", calc_on_order_fills=true, process_orders_on_close=true)",
-        "if bar_index == 198 and strategy.position_size == 0\n    strategy.entry(\"L\", strategy.long, qty=1)",
+        "strategy(\"fill pass\", calc_on_order_fills=true, process_orders_on_close=false)",
+        "if bar_index == 197 and strategy.position_size == 0\n    strategy.entry(\"L\", strategy.long, qty=1)",
     );
     let input = bars(260);
     let mut single = HistoricalRuntime::new(&reference);

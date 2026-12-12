@@ -23,6 +23,7 @@ pub(super) struct PendingClose {
     pub(super) quantity: PendingCloseQuantity,
     pub(super) created_bar_index: usize,
     pub(super) immediately: bool,
+    pub(super) submitted_this_pass: bool,
     pub(super) metadata: StrategyOrderMetadata,
 }
 
@@ -47,6 +48,14 @@ impl PendingCloseBook {
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &PendingClose> {
         self.closes.iter()
+    }
+
+    // A close queued on an earlier fill pass stays live, but does not
+    // precede an entry in the current execution's statement order.
+    pub(super) fn begin_pass(&mut self) {
+        for close in &mut self.closes {
+            close.submitted_this_pass = false;
+        }
     }
 
     pub(super) fn count(&self) -> usize {

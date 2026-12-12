@@ -1226,6 +1226,7 @@ impl<'a> HistoricalRuntime<'a> {
         } else {
             self.strategy_scheduler.begin_script_pass()?;
         }
+        self.strategy_broker.begin_order_pass();
         let position_size = self
             .external_value("strategy.position_size")
             .and_then(|value| value.as_f64())

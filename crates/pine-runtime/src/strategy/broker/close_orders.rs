@@ -3,11 +3,67 @@ use super::{
     closed_trades::{AllocatedEntryFill, ClosedTradeFill},
     ledger::{TradeAllocation, TradeDirection},
     pending_closes::{PendingClose, PendingCloseKind, PendingCloseQuantity},
+    pending_entries::{PendingEntryDirection, PendingEntryKind},
     types::StrategyCommandOrigin,
 };
 use crate::RuntimeDiagnostic;
 
 impl BrokerState {
+    pub(crate) fn begin_order_pass(&mut self) {
+        self.order_book.closes_mut().begin_pass();
+    }
+
+    // A full close submitted earlier in this pass can free a slot.
+    // Keep the replacement pending and let the fill-time pyramiding check
+    // reject it if the position remains open.
+    pub(super) fn has_pending_full_market_close(&self) -> bool {
+        self.order_book.closes().iter().any(|close| {
+            close.quantity == PendingCloseQuantity::Full
+                && close.submitted_this_pass
+                && close
+                    .public_id()
+                    .is_none_or(|id| self.open_position_size_for_entry(id) > 0.0)
+        })
+    }
+
+    // A reversal submitted before a named close owns the exit. Run that
+    // entry first so its transaction includes the old position and the
+    // later close finds no old trade. Keep the close as a fallback when
+    // the entry is rejected. Mixed batches keep their netting order.
+    pub(crate) fn reversal_precedes_close(&self, bar_index: usize) -> bool {
+        let mut closes = self
+            .order_book
+            .closes()
+            .iter()
+            .filter(|close| close.created_bar_index == bar_index && !close.immediately);
+        let Some(close) = closes.next() else {
+            return false;
+        };
+        let Some(id) = close.public_id() else {
+            return false;
+        };
+        if closes.next().is_some()
+            || close.quantity != PendingCloseQuantity::Full
+            || self.open_position_size_for_entry(id) <= 0.0
+        {
+            return false;
+        }
+        let mut entries = self.order_book.entries().iter().filter(|entry| {
+            entry.created_bar_index == bar_index && entry.kind == PendingEntryKind::Market
+        });
+        let Some(entry) = entries.next() else {
+            return false;
+        };
+        entries.next().is_none()
+            && entry.enforce_pyramiding
+            && entry.id != id
+            && entry.key.0 < close.key.0
+            && match entry.direction {
+                PendingEntryDirection::Long => self.position_size < 0.0,
+                PendingEntryDirection::Short => self.position_size > 0.0,
+            }
+    }
+
     pub(crate) fn place_pending_close(
         &mut self,
         id: String,
@@ -35,6 +91,7 @@ impl BrokerState {
                     quantity,
                     created_bar_index,
                     immediately,
+                    submitted_this_pass: true,
                     metadata,
                 },
                 allocate,
@@ -124,6 +181,7 @@ impl BrokerState {
                     quantity,
                     created_bar_index,
                     immediately,
+                    submitted_this_pass: true,
                     metadata,
                 },
                 allocate,

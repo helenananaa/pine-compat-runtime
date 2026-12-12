@@ -533,6 +533,125 @@ if strategy.position_size>0
 }
 
 #[test]
+fn historical_close_fills_do_not_repeat_the_closing_script() {
+    for version in [5, 6] {
+        let script = format!(
+            r#"//@version={version}
+strategy("Closing fill", calc_on_order_fills=true, process_orders_on_close=true)
+if bar_index==0
+    strategy.entry("L", strategy.long, qty=1)
+if strategy.position_size>0
+    strategy.exit("X", "L", stop=high+1)
+    strategy.close("L")
+plot(strategy.position_size)
+plot(strategy.closedtrades)
+"#
+        );
+        let result = run(&script, &[[100.; 4], [99., 102., 94., 97.], [95.; 4]]);
+        let s = result.strategy.unwrap();
+        assert_eq!(s.orders.len(), 2);
+        assert_eq!(s.orders[1].id, "Close entry(s) order L");
+        assert_eq!(
+            (s.trades[0].entry_price, s.trades[0].exit_price),
+            (100., 97.)
+        );
+        assert_eq!(s.position[0].size, 1.);
+        assert_eq!(s.position[1].size, 0.);
+        for (plot, expected) in result.plots.iter().zip([[0., 1., 0.], [0., 0., 1.]]) {
+            assert_eq!(
+                plot.values
+                    .iter()
+                    .map(|v| v.as_f64().unwrap())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn pending_close_from_a_fill_pass_does_not_release_a_slot_before_resubmission() {
+    for close_first in [false, true] {
+        let entry = r#"strategy.entry("S",strategy.short,qty=1)"#;
+        let close = r#"strategy.close("S")"#;
+        let (first, second) = if close_first {
+            (close, entry)
+        } else {
+            (entry, close)
+        };
+        let script = format!(
+            r#"//@version=5
+strategy("Pass order",calc_on_order_fills=true,process_orders_on_close=true)
+if bar_index==0
+    strategy.entry("L",strategy.long,qty=1)
+    strategy.exit("X","L",stop=95)
+if bar_index==1
+    {first}
+    {second}
+"#
+        );
+        let s = run(&script, &[[100.; 4], [100., 103., 90., 96.], [98.; 4]])
+            .strategy
+            .unwrap();
+        assert_eq!(s.trades.len(), 2, "{script} {:?}", s.orders);
+        assert_eq!(
+            (s.trades[0].entry_price, s.trades[0].exit_price),
+            (100., 95.)
+        );
+        assert_eq!(
+            (s.trades[1].entry_price, s.trades[1].exit_price),
+            (90., 96.)
+        );
+        assert_eq!(
+            s.position.last().unwrap().size,
+            if close_first { -1. } else { 0. }
+        );
+        assert_eq!(s.orders.len(), if close_first { 5 } else { 4 });
+    }
+}
+
+#[test]
+fn a_closing_reversal_owns_the_exit_only_if_submitted_before_the_named_close() {
+    for (old, new) in [("long", "short"), ("short", "long")] {
+        let entry = format!(r#"strategy.entry("B",strategy.{new},qty=2)"#);
+        let close = r#"strategy.close("A")"#;
+        for entry_first in [true, false] {
+            let (first, second) = if entry_first {
+                (entry.as_str(), close)
+            } else {
+                (close, entry.as_str())
+            };
+            let source = format!(
+                r#"//@version=5
+strategy("Closing reversal",calc_on_order_fills=true,process_orders_on_close=true)
+if bar_index==0
+    strategy.entry("A",strategy.{old},qty=1)
+if bar_index==1
+    {first}
+    {second}
+"#
+            );
+            let s = run(&source, &[[100.; 4], [101.; 4]]).strategy.unwrap();
+            assert_eq!(s.trades.len(), 1);
+            assert_eq!(s.position.last().unwrap().size.abs(), 2.);
+            let orders = s
+                .orders
+                .iter()
+                .map(|o| (o.id.as_str(), o.qty))
+                .collect::<Vec<_>>();
+            if entry_first {
+                assert_eq!(orders, [("A", 1.), ("B", 3.)]);
+            } else {
+                assert_eq!(
+                    orders,
+                    [("A", 1.), ("Close entry(s) order A", 1.), ("B", 2.)]
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn standalone_order_limits_use_the_same_grid_as_entry_limits() {
     for (direction, limit, expected) in [("long", 99.999, 99.99), ("short", 100.001, 100.01)] {
         let source = format!(

@@ -160,7 +160,7 @@ fn repeated_calls_on_one_bar_preserve_each_true_invocation_in_sequence() {
 #[test]
 fn actual_order_fill_recalculation_restores_the_prior_event_checkpoint() {
     let program = program(
-        "//@version=6\nstrategy(\"fill events\", calc_on_order_fills=true, process_orders_on_close=true)\nif bar_index == 198 and strategy.position_size == 0\n    strategy.entry(\"L\", strategy.long, qty=1)\nplot(ta.valuewhen(true, bar_index, bar_index % 3 + 1))\n",
+        "//@version=6\nstrategy(\"fill events\", calc_on_order_fills=true, process_orders_on_close=false)\nif bar_index == 197 and strategy.position_size == 0\n    strategy.entry(\"L\", strategy.long, qty=1)\nplot(ta.valuewhen(true, bar_index, bar_index % 3 + 1))\n",
     );
     let mut runtime = HistoricalRuntime::new(&program);
     let bars: Vec<_> = (0..260).map(|i| bar(i, 100.0)).collect();

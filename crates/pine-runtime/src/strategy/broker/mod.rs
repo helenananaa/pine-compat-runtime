@@ -137,18 +137,6 @@ impl BrokerState {
         self.position_size <= 0.0 && self.trade_ledger.exit_lots.len() < self.pyramiding_limit
     }
 
-    // The market-close phase runs before market entries on the same tick.
-    // Keep the replacement pending and let the fill-time pyramiding check
-    // reject it if the position remains open.
-    fn has_pending_full_market_close(&self) -> bool {
-        self.order_book.closes().iter().any(|close| {
-            close.quantity == PendingCloseQuantity::Full
-                && close
-                    .public_id()
-                    .is_none_or(|id| self.open_position_size_for_entry(id) > 0.0)
-        })
-    }
-
     // A preceding market reversal can free a pyramiding slot on the same
     // tick. Admission at fill time still applies if that order was cancelled.
     fn has_pending_reversal(&self, id: &str, bar_index: usize) -> bool {

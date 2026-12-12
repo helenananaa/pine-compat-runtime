@@ -122,6 +122,89 @@ fn newly_placed_trail_arms_at_close_and_can_fill_at_the_next_open() {
 }
 
 #[test]
+fn stop_with_trail_points_defaults_to_zero_offset_for_modern_scripts() {
+    for version in [5, 6] {
+        for offset in ["", ",trail_offset=0", ",trail_offset=float(na)"] {
+            for (side, stop, expected) in [("long", 90, 100.04), ("short", 110, 99.96)] {
+                let script = format!(
+                    r#"//@version={version}
+strategy("Zero offset", calc_on_order_fills=true)
+if bar_index==0
+    strategy.entry("A",strategy.{side},qty=1)
+if strategy.position_size!=0
+    strategy.exit("X","A",stop={stop},trail_points=3.4{offset})
+"#
+                );
+                let s = run(&script, &[[100.; 4], [100., 102., 99., 101.]])
+                    .strategy
+                    .unwrap();
+                assert_eq!(s.trades.len(), 1, "{script}");
+                assert!((s.trades[0].exit_price - expected).abs() < 1e-8, "{script}");
+            }
+        }
+    }
+}
+
+#[test]
+fn zero_offset_activation_respects_the_near_integer_tick_boundary() {
+    for (args, expected) in [
+        ("stop=90,trail_points=20.00005", 100.20),
+        ("stop=90,trail_points=17.0023", 100.18),
+        ("stop=90,trail_points=0.1", 100.01),
+        ("stop=90,profit=20.00005", 100.21),
+    ] {
+        let script = format!(
+            r#"//@version=5
+strategy("Tick distance",calc_on_order_fills=true)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1)
+if strategy.position_size>0
+    strategy.exit("X","A",{args})
+"#
+        );
+        let s = run(&script, &[[100.; 4], [100., 102., 99., 101.]])
+            .strategy
+            .unwrap();
+        assert_eq!(s.trades.len(), 1, "{args}");
+        assert!((s.trades[0].exit_price - expected).abs() < 1e-8, "{args}");
+    }
+}
+
+#[test]
+fn carried_zero_offset_exit_allows_open_reentry_only_on_an_adverse_gap() {
+    let script = r#"//@version=5
+strategy("Carried trail",calc_on_order_fills=true)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1)
+if bar_index==2
+    strategy.exit("X","A",stop=90,trail_points=100)
+if bar_index==3 and strategy.closedtrades==1
+    strategy.entry("B",strategy.short,qty=1)
+if strategy.position_size<0
+    strategy.exit("Y","B",stop=80)
+"#;
+    for (open, entry, exit) in [(103., 103., 107.), (105., 107., 95.)] {
+        let s = run(
+            script,
+            &[
+                [100.; 4],
+                [100.; 4],
+                [100., 106., 99., 104.],
+                [open, 107., 95., 102.],
+            ],
+        )
+        .strategy
+        .unwrap();
+        assert_eq!(s.trades.len(), 2, "{open} {:?}", s.orders);
+        assert_eq!(s.trades[0].exit_price, open);
+        assert_eq!(
+            (s.trades[1].entry_price, s.trades[1].exit_price),
+            (entry, exit)
+        );
+    }
+}
+
+#[test]
 fn combined_stop_and_gap_limit_fills_respect_the_price_grid() {
     let s = run(
         "//@version=6\nstrategy(\"stop\")\nif bar_index==0\n    strategy.entry(\"E\",strategy.long)\n    strategy.exit(\"X\",\"E\",stop=98.987,trail_points=500,trail_offset=30)",

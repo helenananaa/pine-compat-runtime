@@ -221,9 +221,23 @@ impl BrokerState {
             spec.compare_relative,
             direction == TradeDirection::Long,
         );
+        // For a zero-offset trail paired with a stop, native fills treat
+        // 20.00005 ticks as 20 but 17.0023 as 18. Use a small tick-based
+        // allowance at positive integers, leaving fixed legs untouched.
+        let activation_ticks = spec.trail_points.map(|ticks| {
+            if spec.stop.is_some()
+                && spec.trail_offset == Some(0.0)
+                && ticks >= 1.0
+                && ticks.fract() <= 1e-4
+            {
+                ticks.floor()
+            } else {
+                ticks
+            }
+        });
         let activation = select_level(
             spec.trail_price,
-            relative(spec.trail_points, 1.0)?,
+            relative(activation_ticks, 1.0)?,
             spec.compare_relative,
             direction == TradeDirection::Long,
         );

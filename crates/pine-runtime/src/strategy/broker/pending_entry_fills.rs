@@ -94,6 +94,7 @@ impl BrokerState {
         gap: MagnifierHostGap,
     ) -> Option<PathEventOutcome> {
         self.take_gap_event_before(tick, gap, self.next_order_sequence())
+            .map(|(event, _)| event)
     }
 
     pub(crate) fn take_gap_event_before(
@@ -101,13 +102,38 @@ impl BrokerState {
         tick: EntryPathTick,
         gap: MagnifierHostGap,
         cutoff: u64,
-    ) -> Option<PathEventOutcome> {
+    ) -> Option<(PathEventOutcome, bool)> {
         let winner = self
             .collect_gap_candidates(tick.bar_index, gap, self.event_generation)
             .into_iter()
             .filter(|candidate| candidate.eligible_at_mark(tick.mark, cutoff))
             .find(|candidate| candidate.observed_generation == self.event_generation)?;
-        Some(self.apply_entry_path_candidate(&winner, tick))
+        // A zero-offset stop already at the previous close can fill before
+        // the opening market batch. A trail newly activated or ratcheted
+        // at this open has already consumed the opening observation.
+        let adverse_gap = if self.position_size > 0.0 {
+            gap.next_open < gap.previous_close
+        } else {
+            gap.next_open > gap.previous_close
+        };
+        let carried_trail = winner.event_kind == BrokerCandidateEvent::ExitFill
+            && adverse_gap
+            && self.order_book.exits().iter().any(|exit| {
+                let PendingExitTrigger::Trailing(trail) = &exit.trigger else {
+                    return false;
+                };
+                exit.key == winner.stable_order_key
+                    && exit.last_update_bar_index < tick.bar_index
+                    && trail.spec.offset_price_distance == 0.0
+                    && trail.state
+                        == PendingTrailingState::Active {
+                            stop_price: gap.previous_close,
+                        }
+            });
+        Some((
+            self.apply_entry_path_candidate(&winner, tick),
+            carried_trail,
+        ))
     }
 
     pub(crate) fn take_next_entry_path_event(

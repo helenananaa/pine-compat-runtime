@@ -864,7 +864,7 @@ impl<'a> HistoricalRuntime<'a> {
         };
         // Each level is evaluated once, in parameter order. Pine `na` leaves a
         // level unspecified, exactly as if the argument were omitted.
-        let levels = StrategyExitLevels {
+        let mut levels = StrategyExitLevels {
             stop: self.eval_optional_order_price(stop_expr)?,
             limit: self.eval_optional_order_price(limit_expr)?,
             profit: self.eval_optional_order_price(explicit_profit_expr)?,
@@ -912,7 +912,19 @@ impl<'a> HistoricalRuntime<'a> {
             );
             return Ok(PineValue::Void);
         }
-        if (trail_offset_expr.is_some() && written_trailing_activation && written_fixed_exit)
+        // With a fixed stop, a trail_points activation can also place a
+        // zero-distance trail. Both an omitted offset and Pine na use zero.
+        if self.program.language_version.is_some_and(|v| v >= 5)
+            && levels.stop.is_some()
+            && levels.trail_points.is_some()
+            && levels.trail_price.is_none()
+            && levels.trail_offset.is_none()
+        {
+            levels.trail_offset = Some(0.0);
+        }
+        if ((trail_offset_expr.is_some() || levels.trail_offset.is_some())
+            && written_trailing_activation
+            && written_fixed_exit)
             || (stop_expr.is_some() && loss_expr.is_some())
             || (limit_expr.is_some() && profit_expr.is_some())
             || (trail_price_expr.is_some()
@@ -946,7 +958,7 @@ impl<'a> HistoricalRuntime<'a> {
         let has_upside = limit.is_some() || profit.is_some();
         let has_fixed_exit = has_downside || has_upside;
         let has_trailing_activation = trail_price.is_some() || trail_points.is_some();
-        // A lone activation argument has no effect when a fixed exit exists.
+        // Remaining unpaired activations do not override a fixed exit.
         let has_trailing = legacy_trail_profit_expr.is_none()
             && (trail_offset.is_some() || (has_trailing_activation && !has_fixed_exit));
         let has_single_trailing_activation = trail_price.is_some() != trail_points.is_some();

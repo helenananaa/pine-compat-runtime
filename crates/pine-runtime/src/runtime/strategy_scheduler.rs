@@ -567,12 +567,13 @@ impl HistoricalRuntime<'_> {
                 previous_close: previous.close,
                 next_open: first.bar.open,
             };
-            let cutoff = if deferred_at_open.is_empty() {
-                self.strategy_broker.next_order_sequence()
-            } else {
-                deferred_at_open.start
-            };
-            self.observe_host_open_gap(chart_bar_index, chart_time, first, gap, cutoff)?;
+            self.observe_host_open_gap(
+                chart_bar_index,
+                chart_time,
+                first,
+                gap,
+                &mut deferred_at_open,
+            )?;
         }
         for (index, host) in hosts.iter().enumerate() {
             if index > 0 {
@@ -580,8 +581,13 @@ impl HistoricalRuntime<'_> {
                     previous_close: hosts[index - 1].bar.close,
                     next_open: host.bar.open,
                 };
-                let cutoff = self.strategy_broker.next_order_sequence();
-                self.observe_host_open_gap(chart_bar_index, chart_time, host, gap, cutoff)?;
+                self.observe_host_open_gap(
+                    chart_bar_index,
+                    chart_time,
+                    host,
+                    gap,
+                    &mut deferred_at_open,
+                )?;
             }
             self.walk_one_host_bar(
                 chart_bar_index,
@@ -603,8 +609,13 @@ impl HistoricalRuntime<'_> {
         chart_time: i64,
         host: &MagnifierHostBar,
         gap: MagnifierHostGap,
-        cutoff: u64,
+        deferred: &mut std::ops::Range<u64>,
     ) -> Result<(), RuntimeError> {
+        let cutoff = if deferred.is_empty() {
+            self.strategy_broker.next_order_sequence()
+        } else {
+            deferred.start
+        };
         self.strategy_scheduler.set_host_path_cursor(
             host.host_bar_index,
             StrategyPathPhase::HostOpen,
@@ -641,7 +652,7 @@ impl HistoricalRuntime<'_> {
                     ),
                 });
             }
-            let Some(outcome) = self
+            let Some((outcome, carried_trail)) = self
                 .strategy_broker
                 .take_gap_event_before(tick, gap, cutoff)
             else {
@@ -654,6 +665,23 @@ impl HistoricalRuntime<'_> {
                     fill_price,
                 );
                 self.recalculate_after_fill(true, gap.next_open)?;
+                if carried_trail
+                    && deferred.is_empty()
+                    && self.program.strategy_settings.calc_on_order_fills
+                    && self.strategy_broker.position_size() == 0.0
+                {
+                    let before = self.strategy_broker.public_fill_event_count();
+                    self.strategy_broker.fill_same_bar_market_entries(
+                        chart_bar_index,
+                        chart_time,
+                        gap.next_open,
+                    );
+                    if self.strategy_broker.public_fill_event_count() > before {
+                        let start = self.strategy_broker.next_order_sequence();
+                        self.recalculate_after_fill(true, gap.next_open)?;
+                        *deferred = start..self.strategy_broker.next_order_sequence();
+                    }
+                }
             }
         }
         Ok(())

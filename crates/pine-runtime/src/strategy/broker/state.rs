@@ -177,13 +177,17 @@ impl BrokerState {
     }
 
     pub(crate) fn with_calc_on_order_fills(mut self, calc_on_order_fills: bool) -> Self {
+        self.allow_same_bar_price_fills(calc_on_order_fills);
+        self
+    }
+
+    pub(crate) fn allow_same_bar_price_fills(&mut self, allow: bool) {
         self.order_book
             .entries_mut()
-            .set_allow_same_bar_price_fills(calc_on_order_fills);
+            .set_allow_same_bar_price_fills(allow);
         self.order_book
             .exits_mut()
-            .set_allow_same_bar_price_fills(calc_on_order_fills);
-        self
+            .set_allow_same_bar_price_fills(allow);
     }
 
     pub(crate) fn with_point_value(mut self, value: f64) -> Self {

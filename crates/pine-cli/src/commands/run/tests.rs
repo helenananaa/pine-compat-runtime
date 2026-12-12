@@ -97,6 +97,53 @@ fn bar_calendar_file_drives_all_cli_run_modes() {
 }
 
 #[test]
+fn synthetic_forming_bar_fills_split_stops_before_confirmation() {
+    let base = std::env::temp_dir().join(format!("pine-cli-split-stop-{}", std::process::id()));
+    fs::create_dir_all(&base).unwrap();
+    let script = base.join("split.pine");
+    let bars = base.join("bars.csv");
+    fs::write(
+        &script,
+        r#"//@version=4
+strategy("Split stop")
+if bar_index==0
+    strategy.entry("S",strategy.short,qty=0.0635)
+    strategy.exit("X1","S",stop=1458.2,limit=1390,qty_percent=25)
+    strategy.exit("X2","S",stop=1458.2,limit=1380,qty_percent=25)
+    strategy.exit("X3","S",stop=1458.2,limit=1370)
+plot(strategy.position_size)
+plot(strategy.closedtrades)
+"#,
+    )
+    .unwrap();
+    fs::write(&bars,"time,open,high,low,close,volume\n1,1509.84,1510.49,1436.13,1448.06,100\n2,1448.34,1466.5,1410.34,1449.03,200\n").unwrap();
+    let options = parse_options(&[
+        script.display().to_string(),
+        "--bars".into(),
+        bars.display().to_string(),
+        "--chart-quantity-precision".into(),
+        "4".into(),
+        "--chart-price-grid".into(),
+        "1/100".into(),
+    ])
+    .unwrap();
+    let result = |mode| -> serde_json::Value {
+        serde_json::from_str(&run_json_with_options_in_mode(&options, mode).unwrap()).unwrap()
+    };
+    let historical = result(ExecutionMode::Batch);
+    let forming = result(ExecutionMode::RealtimeForming);
+    for path in [script, bars] {
+        fs::remove_file(path).unwrap();
+    }
+    fs::remove_dir(base).unwrap();
+    let trades = forming["strategy"]["trades"].as_array().unwrap();
+    assert_eq!(trades.len(), 3);
+    assert!(trades.iter().all(|t| t["exitPrice"] == 1458.2));
+    assert_eq!(forming["strategy"], historical["strategy"]);
+    assert_eq!(forming["plots"], historical["plots"]);
+}
+
+#[test]
 fn realtime_cli_seeds_the_known_historical_boundary() {
     let options = parse_options(&[
         workspace_path("tests/fixtures/runtime/history_boundary_guard.pine"),

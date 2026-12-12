@@ -60,6 +60,7 @@ pub(crate) struct StrategySchedulerState {
     pub(crate) path_cursor: Option<StrategyPathCursor>,
     last_host_bar: Option<Bar>,
     last_realtime_observation: Option<Bar>,
+    pub(super) infer_forming_path: bool,
     max_recalculation_passes: u32,
     script_passes: usize,
     recalculation_passes: usize,
@@ -92,6 +93,7 @@ impl StrategySchedulerState {
             path_cursor: None,
             last_host_bar: None,
             last_realtime_observation: None,
+            infer_forming_path: false,
             max_recalculation_passes,
             script_passes: 0,
             recalculation_passes: 0,
@@ -354,6 +356,22 @@ impl HistoricalRuntime<'_> {
             bar.close,
             self.session_windows.ids_for(bar_index),
         );
+        if std::mem::take(&mut self.strategy_scheduler.infer_forming_path) {
+            // The opening update consumed the gap and opening market orders.
+            // Walk only this bar's legs. Do not submit the open a second time.
+            let host = super::strategy_path::standard_host_bar(bar_index, bar);
+            // The opening script can have placed orders even when it
+            // does not request a recalculation on fills.
+            self.strategy_broker.allow_same_bar_price_fills(true);
+            let walked = self.walk_one_host_bar(bar_index, bar.time, &host);
+            self.strategy_broker
+                .allow_same_bar_price_fills(self.program.strategy_settings.calc_on_order_fills);
+            walked?;
+            self.strategy_scheduler.clear_path_cursor();
+            self.strategy_scheduler.last_host_bar = Some(bar);
+            self.strategy_scheduler.last_realtime_observation = Some(bar);
+            return Ok(());
+        }
         let market_price = self
             .strategy_scheduler
             .last_realtime_observation
@@ -658,7 +676,10 @@ impl HistoricalRuntime<'_> {
         let short_blocked = self.strategy_broker.same_side_short_entry_blocked();
         for leg in path.legs() {
             let mut mark = leg.from.price;
-            if self.program.strategy_settings.calc_on_order_fills && leg.index > 0 {
+            if leg.index > 0
+                && (self.program.strategy_settings.calc_on_order_fills
+                    || self.current_bar_update_kind == crate::BarUpdateKind::Forming)
+            {
                 // The v4 historical broker has a fill opportunity at the
                 // high and low after the open. Orders created by a fill at
                 // the low wait for the next bar's open; the close is the

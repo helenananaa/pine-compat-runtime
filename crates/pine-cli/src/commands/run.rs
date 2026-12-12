@@ -344,23 +344,37 @@ fn run_realtime(
                 volume: 0.0,
             }
         };
-        for (update, execution_time) in [
-            (
-                BarUpdate::forming(preview),
-                confirmed_execution_time.map(|value| value.saturating_sub(2)),
-            ),
-            (
-                BarUpdate::forming(*last),
-                confirmed_execution_time.map(|value| value.saturating_sub(1)),
-            ),
-            (BarUpdate::confirmed(*last), confirmed_execution_time),
-        ] {
-            match execution_time {
-                Some(execution_time) => runtime.update_with_execution_time(update, execution_time),
-                None => runtime.update(update),
-            }
-            .map_err(|err| format!("runtime failed: {}", err.message))?;
+        let observe = |runtime: &mut RealtimeRuntime<'_>, update, execution_time| {
+            runtime
+                .update_with_context_without_output(
+                    update,
+                    pine_runtime::RealtimeUpdateContext {
+                        execution_time,
+                        opening_update: None,
+                    },
+                )
+                .map_err(|err| format!("runtime failed: {}", err.message))
+        };
+        observe(
+            &mut runtime,
+            BarUpdate::forming(preview),
+            confirmed_execution_time.map(|time| time.saturating_sub(2)),
+        )?;
+        let preview_time = confirmed_execution_time.map(|time| time.saturating_sub(1));
+        if options.standard_ohlc_path.is_some() {
+            observe(&mut runtime, BarUpdate::forming(*last), preview_time)?;
+        } else {
+            // A CSV specifies the completed range, not a feed of observed
+            // ticks. Infer crossings once, between the open and confirmation.
+            runtime
+                .preview_inferred_ohlc(*last, preview_time)
+                .map_err(|err| format!("runtime failed: {}", err.message))?;
         }
+        observe(
+            &mut runtime,
+            BarUpdate::confirmed(*last),
+            confirmed_execution_time,
+        )?;
     }
     Ok((runtime.confirmed_result(), runtime.confirmed_profile()))
 }

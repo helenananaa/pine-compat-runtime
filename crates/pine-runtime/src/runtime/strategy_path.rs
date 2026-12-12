@@ -266,7 +266,7 @@ pub(crate) fn magnifier_host_sequence(
     MagnifierHostSequence { bars, warning }
 }
 
-fn standard_host_bar(chart_bar_index: usize, chart_bar: Bar) -> MagnifierHostBar {
+pub(super) fn standard_host_bar(chart_bar_index: usize, chart_bar: Bar) -> MagnifierHostBar {
     MagnifierHostBar {
         chart_bar_index,
         host_bar_index: 0,

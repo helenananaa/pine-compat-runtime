@@ -782,11 +782,7 @@ impl HistoricalRuntime<'_> {
                 _ => return Err(external_error("invalid direction")),
             };
             let metadata = self.external_order_metadata(callee, args)?;
-            let qty = self.external_order_quantity(
-                args,
-                direction == "long",
-                limit.is_none() && stop.is_none(),
-            )?;
+            let qty = self.external_order_quantity(args, direction == "long", limit, stop)?;
             if qty == 0.0 {
                 return Ok(PineValue::Void);
             }

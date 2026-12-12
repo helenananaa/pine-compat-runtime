@@ -4,7 +4,7 @@ use crate::builtins::args::call_arg_expr;
 use crate::{HistoricalRuntime, PineValue, RuntimeError};
 
 impl HistoricalRuntime<'_> {
-    pub(super) fn internal_order_qty(
+    pub(crate) fn placement_order_qty(
         &self,
         equity: f64,
         close: f64,

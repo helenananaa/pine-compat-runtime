@@ -190,7 +190,7 @@ positive const numeric cash amount. When a supported `strategy.entry` omits
 boundary. When the host explicitly supplies chart quantity precision, the
 result is truncated to that contract grid before placing the order.
 `strategy(..., default_qty_type=strategy.percent_of_equity, default_qty_value=N)`
-sets an equity percentage. When the internal broker sizes an entry or order
+sets an equity percentage. When the runtime sizes an entry or order
 without an explicit quantity, it uses the current mark as the initial price
 estimate. A long stop raises this estimate to at least the stop, then a long
 limit caps it at the tick-aligned limit. A short order inverts both comparisons.
@@ -847,8 +847,7 @@ trailing exit with distinct IDs can reserve different portions of the same
 trade. The trailing exit takes the remaining available quantity. Each
 deferred template is keyed by exit ID so a later entry can inherit both.
 The historical path can visit the profit level and then the trailing stop
-within the same bar. A
-filled exit appends exactly one `strategy.exit` order event with the absolute
+within the same bar. A filled exit appends one `strategy.exit` order event with the absolute
 filled quantity, records a closed trade under the source entry id for that
 quantity, reduces or clears the current long position, and updates the normal
 position/equity snapshots. Phase M, Phase N, Phase R, Phase S, Phase U, Phase V,

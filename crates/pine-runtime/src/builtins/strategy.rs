@@ -398,7 +398,7 @@ impl<'a> HistoricalRuntime<'a> {
         } else {
             let close = self.current_standard_bar.map_or(bar.close, |bar| bar.close);
             let equity = self.strategy_broker.equity_value(close);
-            self.internal_order_qty(equity, close, is_long, limit, stop)?
+            self.placement_order_qty(equity, close, is_long, limit, stop)?
                 .unwrap_or(f64::NAN)
         };
         // A zero opening size can still close an existing opposite position.
@@ -542,7 +542,7 @@ impl<'a> HistoricalRuntime<'a> {
         ) {
             let close = self.current_standard_bar.map_or(bar.close, |bar| bar.close);
             let equity = self.strategy_broker.equity_value(close);
-            self.internal_order_qty(
+            self.placement_order_qty(
                 equity,
                 close,
                 matches!(&direction, PineValue::String(value) if value == "strategy.long"),

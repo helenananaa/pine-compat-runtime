@@ -1,5 +1,8 @@
 # 价格边界、Grid 形成中回放与 20 份策略对照（2026-12-12）
 
+后续[权益定量与部分退出验证](NATIVE_SIZING_EXITS_20261212.md)已对齐 07、08 和 17。
+下文和原始清单保留 #42 的基线数据。
+
 [Issue #42](https://github.com/helenananaa/pine-compat-runtime/issues/42) 接续
 [Grid 逐笔拆分与零数量](GRID_EXIT_ZERO_NATIVE_20261212.md)。本轮在 Chrome 的 TradingView
 编辑器中运行 5 份价格实验和 20 份策略副本，导出英文交易列表。未保存或发布脚本。

@@ -302,13 +302,9 @@ impl BrokerState {
                     if activated_bar_index.is_none()
                         && entry_stop_marketable(direction, fill, *stop_price)
                     {
-                        if (realtime
-                            || same_bar_stop_limit_fill_allowed(
-                                HistoricalPathKind::OpenHighLowClose,
-                                direction,
-                            ))
-                            && entry_limit_marketable(direction, fill, *limit_price, verify)
-                        {
+                        // Both legs can be executable at the very first
+                        // observed price, before any intrabar path is walked.
+                        if entry_limit_marketable(direction, fill, *limit_price, verify) {
                             candidates.push(entry_fill_candidate(
                                 pending,
                                 BrokerCandidatePhase::PathLeg,

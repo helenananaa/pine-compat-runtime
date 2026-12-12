@@ -652,10 +652,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !price.is_finite() || price <= 0.0 {
+        if !price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.entry` limit price must be positive".to_owned(),
+                message: "`strategy.entry` limit price must be finite".to_owned(),
             });
             return;
         }
@@ -685,10 +685,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !price.is_finite() || price <= 0.0 {
+        if !price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.order` limit price must be positive".to_owned(),
+                message: "`strategy.order` limit price must be finite".to_owned(),
             });
             return;
         }
@@ -717,10 +717,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !price.is_finite() || price <= 0.0 {
+        if !price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.order` limit price must be positive".to_owned(),
+                message: "`strategy.order` limit price must be finite".to_owned(),
             });
             return;
         }
@@ -749,10 +749,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !price.is_finite() || price <= 0.0 {
+        if !price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.entry` stop price must be positive".to_owned(),
+                message: "`strategy.entry` stop price must be finite".to_owned(),
             });
             return;
         }
@@ -781,10 +781,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !price.is_finite() || price <= 0.0 {
+        if !price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.entry` stop price must be positive".to_owned(),
+                message: "`strategy.entry` stop price must be finite".to_owned(),
             });
             return;
         }
@@ -813,10 +813,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !price.is_finite() || price <= 0.0 {
+        if !price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.order` stop price must be positive".to_owned(),
+                message: "`strategy.order` stop price must be finite".to_owned(),
             });
             return;
         }
@@ -845,10 +845,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !price.is_finite() || price <= 0.0 {
+        if !price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.order` stop price must be positive".to_owned(),
+                message: "`strategy.order` stop price must be finite".to_owned(),
             });
             return;
         }
@@ -873,14 +873,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !placement.stop_price.is_finite()
-            || placement.stop_price <= 0.0
-            || !placement.limit_price.is_finite()
-            || placement.limit_price <= 0.0
-        {
+        if !placement.stop_price.is_finite() || !placement.limit_price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.entry` stop-limit prices must be positive".to_owned(),
+                message: "`strategy.entry` stop-limit prices must be finite".to_owned(),
             });
             return;
         }
@@ -909,14 +905,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !placement.stop_price.is_finite()
-            || placement.stop_price <= 0.0
-            || !placement.limit_price.is_finite()
-            || placement.limit_price <= 0.0
-        {
+        if !placement.stop_price.is_finite() || !placement.limit_price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.entry` stop-limit prices must be positive".to_owned(),
+                message: "`strategy.entry` stop-limit prices must be finite".to_owned(),
             });
             return;
         }
@@ -945,14 +937,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !placement.stop_price.is_finite()
-            || placement.stop_price <= 0.0
-            || !placement.limit_price.is_finite()
-            || placement.limit_price <= 0.0
-        {
+        if !placement.stop_price.is_finite() || !placement.limit_price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.order` stop-limit prices must be positive".to_owned(),
+                message: "`strategy.order` stop-limit prices must be finite".to_owned(),
             });
             return;
         }
@@ -981,14 +969,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !placement.stop_price.is_finite()
-            || placement.stop_price <= 0.0
-            || !placement.limit_price.is_finite()
-            || placement.limit_price <= 0.0
-        {
+        if !placement.stop_price.is_finite() || !placement.limit_price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.order` stop-limit prices must be positive".to_owned(),
+                message: "`strategy.order` stop-limit prices must be finite".to_owned(),
             });
             return;
         }

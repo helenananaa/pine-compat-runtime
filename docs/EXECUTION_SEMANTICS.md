@@ -277,8 +277,10 @@ limit, or above the configured verified limit threshold. Long stop entries
 fill at the stop price when the path visits a price at or above the stop.
 Short stop entries fill at the stop price when the path visits a price at or
 below the stop.
-Long stop-limit entries activate when the path visits a price at or above the
-stop. On a high-first bar they may fill at the limit on the same bar after
+If the first observed price satisfies both the stop and the verified limit,
+a long or short stop-limit entry can fill immediately at that price.
+Otherwise long stop-limit entries activate when the path visits a price at or
+above the stop. On a high-first bar they may fill at the limit on the same bar after
 activation when the path later visits a price at or below the limit, or below
 the configured verified limit threshold. Short and low-first stop-limit fills
 stay fail-closed until a later bar: short stop-limit entries activate when the
@@ -286,11 +288,11 @@ path visits a price at or below the stop and fill at the limit on a later
 historical bar when the path visits a price at or above the limit, or above
 the configured verified limit threshold. Trailing activation, ratchet, and
 fill use only visited path marks.
-Pending entries emit no public order while pending. Only one net long position
-is supported; repeated entry calls while a position is open are ignored under
-the current no-pyramiding rule. Explicit `qty` overrides the declaration
-default. The resolved quantity, limit price, and stop price must be positive,
-and non-positive runtime values are reported in the strategy diagnostics array.
+Pending entries emit no public order while pending. Explicit `qty` overrides
+the declaration default. Quantity validation is independent of price levels.
+For `strategy.entry` and `strategy.order`, a finite limit or stop can be
+zero or negative. A missing or `na` level omits that leg. If both legs
+are omitted the order is a market order.
 Configured slippage worsens supported long entry fill prices after trigger
 selection.
 Supported `strategy.exit` calls use the pending-exit model described below.

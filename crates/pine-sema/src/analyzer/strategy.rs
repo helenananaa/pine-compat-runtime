@@ -372,27 +372,27 @@ impl Analyzer {
                         ));
                     }
                 }
-                // Order quantities are checked at execution time. A zero
-                // quantity is a no-op and `na` selects the declared default.
+                // Quantities are checked at execution time. A zero opening
+                // size can close opposite exposure. na selects the default.
                 "qty" => {}
                 "limit" => {
                     if let Some(limit) = self.known_const_numeric_value(&arg.value)
-                        && (!limit.is_finite() || limit <= 0.0)
+                        && !limit.is_finite()
                     {
                         self.diagnostics.push(Diagnostic::error(
                             "E_CALL_ARG_VALUE",
-                            "`strategy.entry` argument `limit` must be positive",
+                            "`strategy.entry` argument `limit` must be finite",
                             arg.span,
                         ));
                     }
                 }
                 "stop" => {
                     if let Some(stop) = self.known_const_numeric_value(&arg.value)
-                        && (!stop.is_finite() || stop <= 0.0)
+                        && !stop.is_finite()
                     {
                         self.diagnostics.push(Diagnostic::error(
                             "E_CALL_ARG_VALUE",
-                            "`strategy.entry` argument `stop` must be positive",
+                            "`strategy.entry` argument `stop` must be finite",
                             arg.span,
                         ));
                     }
@@ -660,22 +660,22 @@ impl Analyzer {
                 "qty" => {}
                 "limit" => {
                     if let Some(limit) = self.known_const_numeric_value(&arg.value)
-                        && (!limit.is_finite() || limit <= 0.0)
+                        && !limit.is_finite()
                     {
                         self.diagnostics.push(Diagnostic::error(
                             "E_CALL_ARG_VALUE",
-                            "`strategy.order` argument `limit` must be positive",
+                            "`strategy.order` argument `limit` must be finite",
                             arg.span,
                         ));
                     }
                 }
                 "stop" => {
                     if let Some(stop) = self.known_const_numeric_value(&arg.value)
-                        && (!stop.is_finite() || stop <= 0.0)
+                        && !stop.is_finite()
                     {
                         self.diagnostics.push(Diagnostic::error(
                             "E_CALL_ARG_VALUE",
-                            "`strategy.order` argument `stop` must be positive",
+                            "`strategy.order` argument `stop` must be finite",
                             arg.span,
                         ));
                     }

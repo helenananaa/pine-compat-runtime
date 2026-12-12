@@ -1,5 +1,8 @@
 # 权益百分比定量与部分退出验证（2026-12-12）
 
+后续[订单与趋势函数对照](NATIVE_MARKET_TREND_20261212.md)已处理 11、13、14 和 16，
+并用独立的逐日价格观测复核整套样本。下文保留 #43 基线。
+
 [Issue #43](https://github.com/helenananaa/pine-compat-runtime/issues/43) 使用
 [#42 的固定样本、行情与口径](NATIVE_STRATEGY_PASS_20261212.md)。基线为 `d483de3d1`。
 本次另在 Chrome 的 TradingView 原生 Pine 编辑器运行 13 组小实验，共 85 笔平仓。

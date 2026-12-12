@@ -13,6 +13,7 @@ import sys
 
 MANIFEST = Path(__file__).resolve().parents[1] / "docs/native_strategy_cohort_20261212.csv"
 BARS_HASH = "685ce93fdb46a55973b41987b676f3864ce30a098a23addae166e71f7851f7f9"
+OBSERVED_BARS_HASH = "4fdaf293e5ea5acb6cb6504597092fcb50e9c5a560254ecb24cbe6f9c9722310"
 
 
 def checked(path, expected):
@@ -75,8 +76,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("folder", type=Path)
+    parser.add_argument(
+        "--observed-bars", type=Path,
+        help="Use the hash-verified Pine OHLC observations from #44 instead of the frozen chart CSV.",
+    )
     args = parser.parse_args()
-    bars = checked(args.folder / "daily.csv", BARS_HASH)
+    bars = (checked(args.observed_bars, OBSERVED_BARS_HASH) if args.observed_bars
+            else checked(args.folder / "daily.csv", BARS_HASH))
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["case", "native", "local", "matching", "prefix", "size_delta", "diagnostics"])
     with MANIFEST.open(encoding="utf-8", newline="") as stream:

@@ -442,8 +442,13 @@ impl HistoricalRuntime<'_> {
                 // during its recalculation. The broker processes that market
                 // close at the current open before the OHLC path advances.
                 let before = self.strategy_broker.public_fill_event_count();
+                let reversal = self.strategy_broker.has_same_bar_market_reversal(bar_index);
                 self.strategy_broker
                     .fill_same_bar_market_closes(bar_index, bar.time, open_price);
+                if reversal {
+                    self.strategy_broker
+                        .fill_same_bar_market_entries(bar_index, bar.time, open_price);
+                }
                 self.recalculate_after_fill(
                     self.strategy_broker.public_fill_event_count() > before,
                     open_price,

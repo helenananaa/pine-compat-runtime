@@ -424,12 +424,12 @@ plot(strategy.position_size)
     let result = run_historical(&compile(source), &input[..2]).unwrap();
     let s = result.strategy.unwrap();
     assert!(s.diagnostics.is_empty());
-    // On the next leg the reissued stop first sees the low, not 95 again.
-    assert_eq!(s.trades.len(), 2);
+    // Native v6 leaves the other half reserved for Limit. Recalculation
+    // cannot re-arm the executed Stop on this trade, even on the next leg.
+    assert_eq!(s.trades.len(), 1);
     assert_eq!(s.trades[0].qty, 2.0);
     assert_eq!(s.trades[0].exit_price, 95.0);
-    assert_eq!(s.trades[1].qty, 1.0);
-    assert_eq!(s.trades[1].exit_price, 90.0);
+    assert_eq!(s.position.last().unwrap().size, 2.0);
 }
 
 #[test]

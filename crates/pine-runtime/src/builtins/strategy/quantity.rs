@@ -4,18 +4,10 @@ use crate::builtins::args::call_arg_expr;
 use crate::{HistoricalRuntime, PineValue, RuntimeError};
 
 impl HistoricalRuntime<'_> {
-    // A stop-limit must activate at a reachable tick, even when the
-    // limit is marketable at activation. Size and match at the same level.
-    pub(crate) fn stop_limit_trigger(
-        &self,
-        is_long: bool,
-        limit: Option<f64>,
-        stop: Option<f64>,
-    ) -> Option<f64> {
-        match (limit, stop) {
-            (Some(_), Some(price)) => Some(self.strategy_broker.snap_order_price(price, is_long)),
-            _ => stop,
-        }
+    // The activation price must be reachable on the chart grid, with
+    // or without a limit leg. Use the same threshold for default sizing.
+    pub(crate) fn entry_stop_trigger(&self, is_long: bool, stop: Option<f64>) -> Option<f64> {
+        stop.map(|price| self.strategy_broker.snap_order_price(price, is_long))
     }
 
     pub(crate) fn placement_order_qty(

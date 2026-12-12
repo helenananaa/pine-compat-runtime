@@ -89,7 +89,8 @@ impl BrokerState {
         let alert_id = fill.id.clone();
         let alert_metadata = fill.metadata.clone();
         let open_trade = OpenTrade {
-            filled_all_entry_exits: Vec::new(),
+            original_quantity: fill.qty,
+            filled_exit_ids: Vec::new(),
             extrema: Default::default(),
             key: 0,
             id: fill.id.clone(),
@@ -312,7 +313,8 @@ impl BrokerState {
         if transition.close_quantity > 0.0 {
             if transition.close_quantity >= snapshot.signed_size.abs() {
                 if preserve_pending_entry_exits {
-                    self.order_book.retain_exits_for_pending_entries(Some(&id));
+                    self.order_book
+                        .retain_exits_for_pending_entries(Some(&id), &[]);
                 } else {
                     self.order_book.exits_mut().clear_all();
                 }
@@ -423,7 +425,8 @@ impl BrokerState {
         let min_equity_before_entry = self.min_equity_before_open_trade;
         let max_equity_before_entry = self.max_equity_before_open_trade;
         let open_trade = OpenTrade {
-            filled_all_entry_exits: Vec::new(),
+            original_quantity: fill.qty,
+            filled_exit_ids: Vec::new(),
             extrema: Default::default(),
             key: 0,
             id: fill.id,

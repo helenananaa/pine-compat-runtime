@@ -401,6 +401,10 @@ impl BrokerState {
         }
         let exit_commission = self.exit_commission_for_fill(qty, exit_price);
         let exit_id = pending_exit.id;
+        if qty < self.position_size.abs() && !pending_exit.from_entry.is_empty() {
+            self.trade_ledger
+                .record_single_trade_exit(&pending_exit.from_entry, &exit_id);
+        }
         let records = match pending_exit.quantity {
             PendingExitQuantity::PerTrade {
                 mut sizes, queue, ..

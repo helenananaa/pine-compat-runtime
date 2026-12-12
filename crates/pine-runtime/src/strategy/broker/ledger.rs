@@ -34,7 +34,8 @@ impl TradeDirection {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct OpenTrade {
-    pub(super) filled_all_entry_exits: Vec<String>,
+    pub(super) original_quantity: f64,
+    pub(super) filled_exit_ids: Vec<String>,
     pub(super) extrema: super::trade_extrema::TradeExtrema,
     pub(super) key: u64,
     pub(super) id: String,
@@ -179,10 +180,17 @@ impl TradeLedger {
             }
             filled -= slice.qty;
             if let Ok(index) = self.open_trades.binary_search_by_key(&slice.key, |t| t.key) {
-                self.open_trades[index]
-                    .filled_all_entry_exits
-                    .push(id.to_owned());
+                self.open_trades[index].filled_exit_ids.push(id.to_owned());
             }
+        }
+    }
+
+    pub(super) fn record_single_trade_exit(&mut self, entry: &str, id: &str) {
+        if let [trade] = self.open_trades.as_mut_slice()
+            && trade.id == entry
+            && !trade.filled_exit_ids.iter().any(|done| done == id)
+        {
+            trade.filled_exit_ids.push(id.to_owned());
         }
     }
 

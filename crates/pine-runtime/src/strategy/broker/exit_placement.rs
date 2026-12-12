@@ -154,12 +154,23 @@ impl BrokerState {
 
         // Resolve the request independently of the available balance. A valid
         // order can wait with zero reserved units until a peer releases them.
+        let mut basis = target_position_size;
+        if !from_entry.is_empty()
+            && self.trade_ledger.open_count() == 1
+            && let Some(trade) = self.trade_ledger.open_at(0)
+            && trade.id == from_entry
+        {
+            if trade.filled_exit_ids.contains(&id) {
+                return;
+            }
+            // Percentages refer to the entry size, even after an earlier
+            // partial close. Reservations still clamp to the surviving size.
+            basis = trade.original_quantity;
+        }
         let request = quantity;
-        let Some((quantity, requested)) = self.resolve_exit_quantity_request_for_available(
-            quantity,
-            target_position_size,
-            target_position_size,
-        ) else {
+        let Some((quantity, requested)) =
+            self.resolve_exit_quantity_request_for_available(quantity, basis, target_position_size)
+        else {
             return;
         };
         let previous = self

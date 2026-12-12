@@ -306,7 +306,8 @@ fn ledger_open_trade_with_direction(
     let entry_bar_index = entry_price as usize;
     let entry_time = (entry_price as i64) * 10;
     OpenTrade {
-        filled_all_entry_exits: Vec::new(),
+        original_quantity: quantity,
+        filled_exit_ids: Vec::new(),
         extrema: Default::default(),
         key: 0,
         id: id.to_owned(),

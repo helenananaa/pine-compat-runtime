@@ -8,6 +8,13 @@ use super::{
 use crate::runtime::strategy_path::{HistoricalPathKind, MagnifierHostGap, PathLeg};
 use std::collections::{HashMap, HashSet};
 
+struct TriggeredReversalStop {
+    trade_key: u64,
+    id: String,
+    qty: f64,
+    metadata: super::StrategyOrderMetadata,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct EntryPathTick {
     pub bar_index: usize,
@@ -376,6 +383,18 @@ impl BrokerState {
         self.fill_market_batch(bar_index, time, fill_price, false);
     }
 
+    pub(crate) fn has_same_bar_market_reversal(&self, bar_index: usize) -> bool {
+        self.order_book.entries().iter().any(|p| {
+            p.enforce_pyramiding
+                && p.kind == PendingEntryKind::Market
+                && p.created_bar_index == bar_index
+                && match p.direction {
+                    PendingEntryDirection::Long => self.position_size < 0.0,
+                    PendingEntryDirection::Short => self.position_size > 0.0,
+                }
+        })
+    }
+
     pub(crate) fn fill_same_bar_market_entries(
         &mut self,
         bar_index: usize,
@@ -387,6 +406,7 @@ impl BrokerState {
 
     fn fill_market_batch(&mut self, bar_index: usize, time: i64, fill_price: f64, same_bar: bool) {
         let first_key = self.trade_ledger.next_trade_key();
+        let mut triggered = Vec::new();
         loop {
             let book = self.order_book.entries_mut();
             let pending = if same_bar {
@@ -404,9 +424,97 @@ impl BrokerState {
                     metadata: pending.metadata.clone(),
                 });
             }
+            let stop = self.stop_at_market_reversal(&pending, first_key, bar_index, fill_price);
             self.fill_one_pending_market_entry(pending, bar_index, time, fill_price, same_bar);
+            if let Some(order) = stop
+                && self.trade_ledger.open_by_key(order.trade_key).is_none()
+            {
+                triggered.push(order);
+            }
             self.market_match = None;
         }
+
+        // A stop already crossed at this opening observation survives
+        // the reversal. Net it after market entries on the same tick.
+        for TriggeredReversalStop {
+            id, qty, metadata, ..
+        } in triggered
+        {
+            self.market_match = Some(super::closed_trades::MarketMatch {
+                first_key,
+                id: id.clone(),
+                metadata: metadata.clone(),
+            });
+            self.apply_generic_market_order_netting(
+                id, qty, bar_index, time, fill_price, metadata, true,
+            );
+            self.market_match = None;
+        }
+    }
+
+    fn stop_at_market_reversal(
+        &self,
+        pending: &PendingEntry,
+        first_key: u64,
+        bar_index: usize,
+        mark: f64,
+    ) -> Option<TriggeredReversalStop> {
+        if !pending.enforce_pyramiding || self.trade_ledger.open_count() == 0 {
+            return None;
+        }
+        // Market batches pair the front FIFO trade with the reversal.
+        // Do not promote partial or independently targeted exits.
+        let trade = self.trade_ledger.open_at(0)?;
+        if pending.trade_direction() == trade.direction || pending.id == trade.id {
+            return None;
+        }
+        if trade.key < first_key
+            && !self.order_book.entries().iter().any(|p| {
+                p.enforce_pyramiding
+                    && p.kind == PendingEntryKind::Market
+                    && p.id == trade.id
+                    && p.created_bar_index == pending.created_bar_index
+            })
+        {
+            return None;
+        }
+        let exit = self.order_book.exits().iter().find(|x| {
+            if x.from_entry != trade.id
+                || x.target_trade_key.is_some_and(|key| key != trade.key)
+                || x.last_update_bar_index >= bar_index
+                || x.reserved_quantity < trade.quantity
+            {
+                return false;
+            }
+            let stop = match x.trigger {
+                PendingExitTrigger::Stop(p) | PendingExitTrigger::Bracket { downside: p, .. } => p,
+                _ => return false,
+            };
+            if self.position_size > 0.0 {
+                mark <= stop
+            } else {
+                mark >= stop
+            }
+        })?;
+        let metadata = super::StrategyOrderMetadata {
+            comment: exit
+                .metadata
+                .comment_loss
+                .clone()
+                .or_else(|| exit.metadata.comment.clone()),
+            alert_message: exit
+                .metadata
+                .alert_loss
+                .clone()
+                .or_else(|| exit.metadata.alert_message.clone()),
+            disable_alert: exit.metadata.disable_alert,
+        };
+        Some(TriggeredReversalStop {
+            trade_key: trade.key,
+            id: exit.id.clone(),
+            qty: -trade.direction.signed_quantity(trade.quantity),
+            metadata,
+        })
     }
 
     pub(crate) fn fill_same_bar_limit_entries(&mut self, bar_index: usize, time: i64, close: f64) {

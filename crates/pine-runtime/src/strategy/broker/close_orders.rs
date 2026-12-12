@@ -253,7 +253,7 @@ impl BrokerState {
         }
 
         self.order_book
-            .retain_exits_for_pending_entries(filling_entry_id);
+            .retain_exits_for_pending_entries(filling_entry_id, &allocations);
         self.apply_reduction_cash_and_position(
             self.contract_value(direction.signed_quantity(qty) * price) - exit_commission,
             &allocations,

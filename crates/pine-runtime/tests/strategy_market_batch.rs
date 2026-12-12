@@ -173,3 +173,112 @@ if bar_index==0
         );
     }
 }
+
+#[test]
+fn only_a_crossed_stop_survives_the_round_trip_at_the_open() {
+    for (open, closed, size) in [(100., 2, -1.), (106., 3, 0.)] {
+        let mut candles = [[100.; 4]; 4];
+        candles[3] = [open, 110., 98., 100.];
+        let s = run(
+            r#"//@version=5
+strategy("Round trip")
+if bar_index==0
+    strategy.entry("S",strategy.short)
+if bar_index==2
+    strategy.entry("L",strategy.long)
+    strategy.entry("S",strategy.short)
+    strategy.exit("X","S",stop=105)
+"#,
+            &candles,
+        )
+        .strategy
+        .unwrap();
+        assert_eq!(s.trades.len(), closed);
+        assert!(s.trades.iter().all(|t| t.exit_price == open));
+        assert_eq!(s.position.last().unwrap().size, size);
+    }
+}
+
+#[test]
+fn open_fill_recalculation_can_reverse_at_the_same_mark() {
+    let s = run(
+        r#"//@version=6
+strategy("Reverse", calc_on_order_fills=true)
+if bar_index==0
+    strategy.entry("L",strategy.long)
+if bar_index==1 and strategy.position_size>0
+    strategy.entry("S",strategy.short)
+"#,
+        &[[100.; 4], [100., 107., 98., 104.]],
+    )
+    .strategy
+    .unwrap();
+    assert_eq!(s.trades.len(), 1);
+    assert_eq!(s.trades[0].exit_price, 100.);
+    assert_eq!(s.position.last().unwrap().size, -1.);
+}
+
+#[test]
+fn standalone_stops_activate_at_the_first_reachable_tick() {
+    for function in ["entry", "order"] {
+        for (side, threshold, price) in [("long", 100.001, 100.01), ("short", 99.999, 99.99)] {
+            let script = format!(
+                r#"//@version=5
+strategy("Grid")
+if bar_index==0
+    strategy.{function}("E",strategy.{side},stop={threshold})
+"#
+            );
+            let s = run(&script, &[[100.; 4], [100., 102., 98., 100.]])
+                .strategy
+                .unwrap();
+            assert_eq!(s.orders.len(), 1);
+            assert!((s.orders[0].price - price).abs() < 1e-9);
+        }
+    }
+}
+
+#[test]
+fn partial_exit_ids_and_percentages_belong_to_each_entry_instance() {
+    let s = run(
+        r#"//@version=6
+strategy("Partial")
+if bar_index==0 or bar_index==6
+    strategy.entry("L",strategy.long,qty=100)
+if strategy.position_size>0
+    strategy.exit("P","L",qty_percent=20,limit=1)
+    if bar_index%6>=3
+        strategy.exit("Q","L",qty_percent=10,limit=1)
+if bar_index%6==5
+    strategy.close_all()
+"#,
+        &[[100.; 4]; 13],
+    )
+    .strategy
+    .unwrap();
+    assert_eq!(
+        s.trades.iter().map(|t| t.qty).collect::<Vec<_>>(),
+        [20., 10., 70., 20., 10., 70.]
+    );
+}
+
+#[test]
+fn a_different_exit_can_consume_a_later_path_leg() {
+    let s = run(
+        r#"//@version=6
+strategy("Second leg",calc_on_order_fills=true)
+if bar_index==0
+    strategy.entry("L",strategy.long,qty=4)
+if strategy.position_size==4
+    strategy.exit("First","L",qty=2,stop=95)
+if strategy.position_size==2
+    strategy.exit("Second","L",qty=1,stop=95)
+"#,
+        &[[100.; 4], [100., 102., 90., 92.]],
+    )
+    .strategy
+    .unwrap();
+    assert_eq!(s.trades.len(), 2);
+    assert_eq!(s.trades[0].exit_price, 95.);
+    assert_eq!(s.trades[1].exit_price, 90.);
+}

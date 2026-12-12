@@ -190,10 +190,19 @@ impl OrderBook {
         self.prune_oca_membership();
     }
 
-    pub(super) fn retain_exits_for_pending_entries(&mut self, filling_entry_id: Option<&str>) {
+    pub(super) fn retain_exits_for_pending_entries(
+        &mut self,
+        filling_entry_id: Option<&str>,
+        closed: &[super::ledger::TradeAllocation],
+    ) {
         let mut pending_ids: HashSet<String> =
             self.entries.iter().map(|entry| entry.id.clone()).collect();
         if let Some(id) = filling_entry_id {
+            // A queued return to the old side does not extend the
+            // lifetime of the closed trade's exits past a reversal.
+            for allocation in closed {
+                pending_ids.remove(&allocation.entry_id);
+            }
             pending_ids.insert(id.to_owned());
         }
         self.exits.retain_for_pending_entries(&pending_ids);

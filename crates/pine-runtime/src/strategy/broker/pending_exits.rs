@@ -398,7 +398,7 @@ impl ExitQuantityRequest {
             let Some(trade) = ledger.open_at(index) else {
                 continue;
             };
-            if (entry.is_empty() && trade.filled_all_entry_exits.iter().any(|done| done == id))
+            if (entry.is_empty() && trade.filled_exit_ids.iter().any(|done| done == id))
                 || (!entry.is_empty() && trade.id != entry)
             {
                 continue;

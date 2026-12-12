@@ -393,7 +393,7 @@ impl<'a> HistoricalRuntime<'a> {
         };
         let limit = self.eval_optional_order_price(limit_expr)?;
         let stop = self.eval_optional_order_price(stop_expr)?;
-        let stop = self.stop_limit_trigger(is_long, limit, stop);
+        let stop = self.entry_stop_trigger(is_long, stop);
         let qty = if let Some(qty) = explicit_qty {
             qty
         } else {
@@ -535,7 +535,7 @@ impl<'a> HistoricalRuntime<'a> {
         let limit = self.eval_optional_order_price(limit_expr)?;
         let stop = self.eval_optional_order_price(stop_expr)?;
         let is_long = matches!(&direction, PineValue::String(value) if value == "strategy.long");
-        let stop = self.stop_limit_trigger(is_long, limit, stop);
+        let stop = self.entry_stop_trigger(is_long, stop);
         let qty = if let Some(qty) = explicit_qty {
             qty
         } else if matches!(

@@ -844,13 +844,23 @@ optional `qty_percent` on those same supported trigger shapes. Stage 4 accepts
 `qty` and `qty_percent` together on those same supported trigger shapes, with
 fixed `qty` determining the reserved or filled quantity. Quantity forms evaluate
 once at placement time, must be finite and positive, and store an absolute
-requested close quantity on the single pending exit. With one open trade
-and a matching explicit `from_entry`, `qty_percent` uses that trade's
-original entry quantity even after a partial reduction. A filled exit ID
+requested close quantity on the single pending exit. With one open trade,
+the ordinary exit placement path uses that trade's original entry quantity
+for `qty_percent`, including after a partial reduction and when
+`from_entry` is omitted. A filled exit ID
 cannot be rearmed for that trade by repeating the call or changing its
 quantity. A new trade with the same entry ID gets its own exit history.
 Reservations and fills clamp to the remaining quantity. Omitted `qty` and omitted
 `qty_percent` keep the previous full-position behavior.
+
+For quantities aligned to a configured contract grid, the broker scales the
+count of whole steps by the decimal exit percentage before truncation.
+It subtracts aligned reservations and fills in whole steps. FIFO and ANY
+can consume the exact final lot when allocation arithmetic differs by at
+most 1e-8 of one step. This tolerance does not apply to user input or to
+charts without a quantity grid. Values outside the checked integer
+conversion range retain the floating-point path. See the
+[quantity replay](NATIVE_EXIT_QUANTITY_20261212.md).
 
 Relative distances use the host's `syminfo.mintick`. The trailing offset
 counts complete ticks back from an observed extreme. Fractional activation

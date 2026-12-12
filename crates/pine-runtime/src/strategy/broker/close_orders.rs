@@ -551,6 +551,7 @@ impl BrokerState {
             from_entry,
             requested_quantity,
             self.close_entries_rule,
+            self.quantity_rules.grid_tolerance(),
         )
     }
 

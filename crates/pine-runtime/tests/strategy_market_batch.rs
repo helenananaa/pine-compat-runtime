@@ -282,3 +282,135 @@ if strategy.position_size==2
     assert_eq!(s.trades[0].exit_price, 95.);
     assert_eq!(s.trades[1].exit_price, 90.);
 }
+
+#[test]
+fn percentage_exits_truncate_after_scaling_the_original_lots() {
+    for (side, sign, limit) in [("long", 1., 1), ("short", -1., 200)] {
+        for (qty, part, rest) in [
+            (12.7959, 1.2795, 8.9574),
+            (12.796, 1.2796, 8.9572),
+            (12.7961, 1.2796, 8.9573),
+            (12.7969, 1.2796, 8.9581),
+            (12.797, 1.2797, 8.9579),
+        ] {
+            let source = format!(
+                r#"//@version=5
+strategy("Percentage boundary")
+if bar_index==0
+    strategy.entry("A",strategy.{side},qty={qty})
+if bar_index==1
+    strategy.exit("P1","A",limit={limit},qty_percent=10)
+    strategy.exit("P2","A",limit={limit},qty_percent=10)
+    strategy.exit("P3","A",limit={limit},qty_percent=10)
+if bar_index==2
+    strategy.close_all()
+"#
+            );
+            let s = run(&source, &[[100.; 4]; 4]).strategy.unwrap();
+            assert_eq!(
+                s.trades.iter().map(|t| t.qty).collect::<Vec<_>>(),
+                [part, part, part, rest].map(|q| q * sign),
+                "{side} {qty}"
+            );
+            assert_eq!(s.position.last().unwrap().size, 0.);
+        }
+    }
+}
+
+#[test]
+fn full_split_leaves_no_trade_for_a_later_close() {
+    for (side, sign, limit) in [("long", 1., 1), ("short", -1., 200)] {
+        let source = format!(
+            r#"//@version=5
+strategy("Split")
+if bar_index==0
+    strategy.entry("A",strategy.{side},qty=1)
+if bar_index==1
+    strategy.exit("A1","A",limit={limit},qty_percent=50)
+    strategy.exit("A2","A",limit={limit},qty_percent=30)
+    strategy.exit("A3","A",limit={limit},qty_percent=20)
+if bar_index==3
+    strategy.close_all()
+"#
+        );
+        let s = run(&source, &[[100.; 4]; 5]).strategy.unwrap();
+        assert_eq!(s.position.last().unwrap().bar_index, 2);
+        assert_eq!(s.position.last().unwrap().size, 0.);
+        assert_eq!(s.orders.len(), 4);
+        assert_eq!(
+            s.trades.iter().map(|t| t.qty).collect::<Vec<_>>(),
+            [0.5 * sign, 0.3 * sign, 0.2 * sign]
+        );
+    }
+}
+
+#[test]
+fn omitted_from_entry_keeps_the_original_percentage_basis() {
+    let s = run(
+        r#"//@version=5
+strategy("Original lot")
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1)
+if bar_index==1
+    strategy.exit("X","A",limit=1,qty_percent=10)
+if bar_index==3
+    strategy.exit("Y",limit=1,qty_percent=50)
+if bar_index==4
+    strategy.close_all()
+"#,
+        &[[100.; 4]; 6],
+    )
+    .strategy
+    .unwrap();
+    assert_eq!(
+        s.trades.iter().map(|t| t.qty).collect::<Vec<_>>(),
+        [0.1, 0.5, 0.4]
+    );
+}
+
+#[test]
+fn aggregate_close_consumes_the_last_lot_on_the_configured_grid() {
+    for rule in ["FIFO", "ANY"] {
+        let script = format!(
+            r#"//@version=5
+strategy("Two lots", pyramiding=2, close_entries_rule="{rule}")
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=0.1235)
+if bar_index==1
+    strategy.entry("A",strategy.long,qty=0.1389)
+if bar_index>=2
+    strategy.close("A")
+"#
+        );
+        let s = run(&script, &[[100.; 4]; 5]).strategy.unwrap();
+        assert_eq!(
+            s.trades.iter().map(|t| t.qty).collect::<Vec<_>>(),
+            [0.1235, 0.1389]
+        );
+        assert_eq!(s.position.last().unwrap().size, 0.);
+        assert_eq!(s.position.last().unwrap().bar_index, 3);
+    }
+}
+
+#[test]
+fn split_exit_preserves_one_remaining_contract_step() {
+    let s = run(
+        r#"//@version=5
+strategy("Remaining step")
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1)
+if bar_index==1
+    strategy.exit("X","A",limit=1,qty_percent=50)
+    strategy.exit("Y","A",limit=1,qty_percent=49.99)
+if bar_index==3
+    strategy.close_all()
+"#,
+        &[[100.; 4]; 5],
+    )
+    .strategy
+    .unwrap();
+    assert_eq!(
+        s.trades.iter().map(|t| t.qty).collect::<Vec<_>>(),
+        [0.5, 0.4999, 0.0001]
+    );
+}

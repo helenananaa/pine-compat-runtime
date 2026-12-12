@@ -155,12 +155,13 @@ impl BrokerState {
         // Resolve the request independently of the available balance. A valid
         // order can wait with zero reserved units until a peer releases them.
         let mut basis = target_position_size;
-        if !from_entry.is_empty()
-            && self.trade_ledger.open_count() == 1
+        if self.trade_ledger.open_count() == 1
             && let Some(trade) = self.trade_ledger.open_at(0)
-            && trade.id == from_entry
+            && (from_entry.is_empty() || trade.id == from_entry)
         {
-            if trade.filled_exit_ids.contains(&id) {
+            // An all-entry order may still attach to a later entry. Its
+            // per-trade slices skip the lots it has already consumed.
+            if !from_entry.is_empty() && trade.filled_exit_ids.contains(&id) {
                 return;
             }
             // Percentages refer to the entry size, even after an earlier
@@ -186,7 +187,9 @@ impl BrokerState {
             .order_book
             .exits()
             .total_reserved_for_entry(&from_entry, Some((&id, &from_entry)));
-        let available = (target_position_size - reserved).max(0.0);
+        let available = self
+            .quantity_rules
+            .remaining(target_position_size, reserved);
         // Per-lot sizes are already on the quantity grid. Truncating their
         // sum again can turn an unchanged renewal into a new submission.
         let reserved_quantity = if matches!(quantity, PendingExitQuantity::PerTrade { .. }) {
@@ -343,9 +346,10 @@ impl BrokerState {
                     });
                     return None;
                 }
-                let quantity = self
+                let raw = self
                     .quantity_rules
-                    .explicit_quantity(target_quantity * qty_percent / 100.0);
+                    .exit_percent(target_quantity, qty_percent);
+                let quantity = self.quantity_rules.explicit_quantity(raw);
                 let reserved = self.quantity_rules.reduction(quantity, available_quantity);
                 (quantity.is_finite() && quantity > 0. && reserved.is_finite() && reserved > 0.)
                     .then_some((PendingExitQuantity::Fixed(quantity), reserved))

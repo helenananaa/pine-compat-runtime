@@ -370,11 +370,7 @@ impl BrokerState {
         let alert_metadata = pending_exit.metadata.clone();
         // Limit numerical reconciliation to a fraction of one configured
         // quantity step. With no grid even a tiny residual is significant.
-        let grid_tolerance = match self.quantity_rules.grid {
-            Some(crate::request::QuantityGrid::LegacyPrecision(scale)) => 1e-8 / f64::from(scale),
-            Some(crate::request::QuantityGrid::Decimal(step)) => 1e-8 * step.value(),
-            None => 0.0,
-        };
+        let grid_tolerance = self.quantity_rules.grid_tolerance();
         let allocations = if let Some(target_trade_key) = pending_exit.target_trade_key {
             self.trade_ledger
                 .allocate_exit_for_key(target_trade_key, qty)

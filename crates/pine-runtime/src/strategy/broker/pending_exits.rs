@@ -405,7 +405,14 @@ impl ExitQuantityRequest {
             }
             let qty = match self {
                 Self::Fixed(qty) => qty,
-                Self::Percent(percent) => trade.quantity * percent / 100.0,
+                Self::Percent(percent) => {
+                    let basis = if ledger.open_count() == 1 {
+                        trade.original_quantity
+                    } else {
+                        trade.quantity
+                    };
+                    rules.exit_percent(basis, percent)
+                }
                 Self::Full => trade.quantity,
             };
             sizes.push(ExitSlice {
@@ -615,7 +622,7 @@ impl PendingExitBook {
         size: f64,
         rules: crate::QuantityRules,
     ) {
-        let mut available = size - self.total_reserved_for_entry(entry, None);
+        let mut available = rules.remaining(size, self.total_reserved_for_entry(entry, None));
         for exit in &mut self.exits {
             if available <= 0.0 {
                 break;

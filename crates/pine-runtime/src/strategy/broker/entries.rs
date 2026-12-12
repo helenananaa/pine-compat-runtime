@@ -398,7 +398,8 @@ impl BrokerState {
         &mut self,
         allocations: &[TradeAllocation],
     ) {
-        self.trade_ledger.apply_allocations(allocations);
+        self.trade_ledger
+            .apply_allocations(allocations, self.quantity_rules);
         self.sync_aggregate_position_from_ledger();
     }
 }

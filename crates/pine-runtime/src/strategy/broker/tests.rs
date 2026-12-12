@@ -1604,7 +1604,7 @@ fn trade_ledger_assigns_stable_open_trade_keys() {
 
     let allocations = ledger.allocate_exit_fifo(Some("A"), 1.0);
     assert_eq!(allocations[0].trade_key, 0);
-    ledger.apply_allocations(&allocations);
+    ledger.apply_allocations(&allocations, Default::default());
 
     assert!(ledger.open_by_key(0).is_none());
     assert_eq!(
@@ -1641,7 +1641,7 @@ fn trade_ledger_allocates_specific_open_trade_key() {
         }]
     );
 
-    ledger.apply_allocations(&allocations);
+    ledger.apply_allocations(&allocations, Default::default());
 
     assert_eq!(ledger.open_quantity_for_key(0), 1.0);
     assert_eq!(ledger.open_quantity_for_key(1), 0.5);
@@ -2112,7 +2112,7 @@ fn trade_ledger_applies_allocations_and_rebuilds_net_position() {
     ledger.append_open_trade_for_test(ledger_open_trade("C", 3.0, 120.0, 12.0));
 
     let allocations = ledger.allocate_exit_fifo(None, 3.0);
-    ledger.apply_allocations(&allocations);
+    ledger.apply_allocations(&allocations, Default::default());
 
     let mut expected = ledger_open_trade("C", 3.0, 120.0, 12.0);
     expected.key = 2;

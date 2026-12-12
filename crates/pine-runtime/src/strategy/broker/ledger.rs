@@ -281,14 +281,14 @@ impl TradeLedger {
         from_entry: Option<&str>,
         requested_quantity: f64,
         rule: pine_ir::StrategyCloseEntriesRule,
+        grid_tolerance: f64,
     ) -> Vec<TradeAllocation> {
-        match (rule, from_entry) {
-            (pine_ir::StrategyCloseEntriesRule::Any, Some(entry_id)) => {
-                self.allocate_exit_any_for_entry_direction(direction, entry_id, requested_quantity)
-            }
-            // FIFO closes the oldest trade regardless of the sizing entry ID.
-            _ => self.allocate_exit_fifo_for_direction(direction, None, requested_quantity),
-        }
+        // FIFO closes the oldest trade regardless of the sizing entry ID.
+        let filter = match rule {
+            pine_ir::StrategyCloseEntriesRule::Any => from_entry,
+            _ => None,
+        };
+        self.allocate_fifo(direction, filter, requested_quantity, grid_tolerance)
     }
 
     pub(super) fn allocate_all_for_direction(
@@ -322,31 +322,7 @@ impl TradeLedger {
         entry_id: &str,
         requested_quantity: f64,
     ) -> Vec<TradeAllocation> {
-        if !requested_quantity.is_finite() || requested_quantity <= 0.0 {
-            return Vec::new();
-        }
-
-        let mut remaining = requested_quantity;
-        let mut allocations = Vec::new();
-        for (trade_index, trade) in self.open_trades.iter().enumerate() {
-            if trade.direction != direction {
-                continue;
-            }
-            if trade.id != entry_id {
-                continue;
-            }
-            if remaining <= 0.0 {
-                break;
-            }
-
-            let quantity = remaining.min(trade.quantity);
-            if quantity <= 0.0 {
-                continue;
-            }
-            allocations.push(Self::allocation_for_trade(trade_index, trade, quantity));
-            remaining -= quantity;
-        }
-        allocations
+        self.allocate_fifo(direction, Some(entry_id), requested_quantity, 0.0)
     }
 
     #[allow(dead_code)]
@@ -376,8 +352,11 @@ impl TradeLedger {
         vec![Self::allocation_for_trade(trade_index, trade, quantity)]
     }
 
-    #[allow(dead_code)]
-    pub(super) fn apply_allocations(&mut self, allocations: &[TradeAllocation]) {
+    pub(super) fn apply_allocations(
+        &mut self,
+        allocations: &[TradeAllocation],
+        rules: crate::QuantityRules,
+    ) {
         for allocation in allocations.iter().rev() {
             let Some(open_trade) = self.open_trades.get_mut(allocation.trade_index) else {
                 continue;
@@ -392,7 +371,7 @@ impl TradeLedger {
             if allocation.quantity >= open_trade.quantity {
                 self.open_trades.remove(allocation.trade_index);
             } else {
-                open_trade.quantity -= allocation.quantity;
+                open_trade.quantity = rules.remaining(open_trade.quantity, allocation.quantity);
                 open_trade.entry_commission -= allocation.entry_commission;
             }
         }

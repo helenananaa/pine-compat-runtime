@@ -373,16 +373,7 @@ impl BrokerState {
         time: i64,
         fill_price: f64,
     ) {
-        loop {
-            let pending_entry = self
-                .order_book
-                .entries_mut()
-                .take_first_eligible_market_long(bar_index);
-            let Some(pending_entry) = pending_entry else {
-                break;
-            };
-            self.fill_one_pending_market_entry(pending_entry, bar_index, time, fill_price, false);
-        }
+        self.fill_market_batch(bar_index, time, fill_price, false);
     }
 
     pub(crate) fn fill_same_bar_market_entries(
@@ -391,15 +382,30 @@ impl BrokerState {
         time: i64,
         fill_price: f64,
     ) {
+        self.fill_market_batch(bar_index, time, fill_price, true);
+    }
+
+    fn fill_market_batch(&mut self, bar_index: usize, time: i64, fill_price: f64, same_bar: bool) {
+        let first_key = self.trade_ledger.next_trade_key();
         loop {
-            let pending_entry = self
-                .order_book
-                .entries_mut()
-                .take_first_same_bar_market(bar_index);
-            let Some(pending_entry) = pending_entry else {
-                break;
+            let book = self.order_book.entries_mut();
+            let pending = if same_bar {
+                book.take_first_same_bar_market(bar_index)
+            } else {
+                book.take_first_eligible_market_long(bar_index)
             };
-            self.fill_one_pending_market_entry(pending_entry, bar_index, time, fill_price, true);
+            let Some(pending) = pending else { break };
+            // Simultaneous fills are scoped to this observation, never just
+            // the bar timestamp. A later recalculation starts another batch.
+            if self.trade_ledger.next_trade_key() > first_key {
+                self.market_match = Some(super::closed_trades::MarketMatch {
+                    first_key,
+                    id: pending.id.clone(),
+                    metadata: pending.metadata.clone(),
+                });
+            }
+            self.fill_one_pending_market_entry(pending, bar_index, time, fill_price, same_bar);
+            self.market_match = None;
         }
     }
 
@@ -769,6 +775,11 @@ impl BrokerState {
             pending_entry.kind,
             PendingEntryKind::Market | PendingEntryKind::Stop { .. }
         );
+        let price = if matches!(pending_entry.kind, PendingEntryKind::StopLimit { .. }) {
+            self.snap_fill_price(price)
+        } else {
+            price
+        };
         if !pending_entry.enforce_pyramiding {
             let signed_quantity = match pending_entry.direction {
                 PendingEntryDirection::Long => pending_entry.quantity,

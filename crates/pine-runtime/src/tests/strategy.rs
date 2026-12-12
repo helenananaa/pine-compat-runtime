@@ -9225,6 +9225,12 @@ fn native_percent_sizing_rounds_cash_budget_before_contract_grid() {
             volume: 29064.0,
         },
     ];
+    // The FX example includes a five-decimal submission close.
+    let chart = ChartContext::default()
+        .with_price_grid(1, 100_000)
+        .unwrap()
+        .with_quantity_precision(0)
+        .unwrap();
     for (capital, percent, direction, expected) in cases {
         let source = SourceFile::new(
             "native-percent-budget.pine",
@@ -9238,11 +9244,10 @@ fn native_percent_sizing_rounds_cash_budget_before_contract_grid() {
             "{:?}",
             analysis.diagnostics
         );
-        let chart = ChartContext::default().with_quantity_precision(0).unwrap();
         let result = run_historical_with_request_environment(
             &analysis.hir.unwrap(),
             &bars,
-            RequestEnvironment::default().for_chart(chart),
+            RequestEnvironment::default().for_chart(chart.clone()),
         )
         .unwrap();
         let strategy = result.strategy.unwrap();
@@ -9259,7 +9264,6 @@ fn native_percent_sizing_rounds_cash_budget_before_contract_grid() {
         "{:?}",
         analysis.diagnostics
     );
-    let chart = ChartContext::default().with_quantity_precision(0).unwrap();
     let result = run_historical_with_request_environment(
         &analysis.hir.unwrap(),
         &bars,

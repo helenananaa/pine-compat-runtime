@@ -191,8 +191,9 @@ boundary. When the host explicitly supplies chart quantity precision, the
 result is truncated to that contract grid before placing the order.
 `strategy(..., default_qty_type=strategy.percent_of_equity, default_qty_value=N)`
 sets an equity percentage. When the runtime sizes an entry or order
-without an explicit quantity, it uses the current mark as the initial price
-estimate. A long stop raises this estimate to at least the stop, then a long
+without an explicit quantity, it uses the current mark rounded to the chart
+tick as the initial price estimate. Host price metadata must describe the
+actual instrument grid. A long stop raises the estimate to at least the stop, then a long
 limit caps it at the tick-aligned limit. A short order inverts both comparisons.
 Orders without a limit include adverse slippage. A nonpositive estimate on a
 positive-price chart falls back to the submission mark. The budget calculation
@@ -272,6 +273,9 @@ limit, or above the configured verified limit threshold. Long stop entries
 fill at the stop price when the path visits a price at or above the stop.
 Short stop entries fill at the stop price when the path visits a price at or
 below the stop.
+For stop-limit orders, activation rounds up to the chart tick for buys and
+down for sells. Equity sizing uses that same threshold. A stop-limit fill
+at a gap open also rounds to the chart grid.
 If the first observed price satisfies both the stop and the verified limit,
 a long or short stop-limit entry can fill immediately at that price.
 An intrabar stop crossing can also fill immediately at the stop if the
@@ -280,6 +284,18 @@ a historical long order on a high-first bar may fill on a subsequent visit
 to the verified limit. The current historical model defers short and low-first
 retracement fills until a later bar. Trailing activation, ratchet, and fill
 use only observed marks.
+At the pyramiding limit, a preceding full market close targeting an open
+entry or an earlier pending market reversal can free capacity. Keep the
+subsequent entry pending and check capacity again at execution. Cancelling
+the reversal does not bypass this check.
+
+When opposing market orders match within one broker observation, the closed
+portion reports the buy as entry and the sell as exit, including the
+corresponding IDs, comments and execution prices. Submission order still
+determines the remaining net position. An existing short from a separate
+observation keeps its original direction, even on the same chart bar.
+See the [native comparison](NATIVE_MARKET_TREND_20261212.md).
+
 Pending entries emit no public order while pending. Explicit `qty` overrides
 the declaration default. Quantity validation is independent of price levels.
 For `strategy.entry` and `strategy.order`, a finite limit or stop can be

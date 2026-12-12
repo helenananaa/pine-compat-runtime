@@ -330,25 +330,28 @@ impl BrokerState {
                     .contract_value((fill_price - allocation.entry_price) * signed_qty)
                     - commission;
                 closed_entry_commission += allocation.entry_commission;
-                self.record_closed_trade_fill(ClosedTradeFill {
-                    entry_id: allocation.entry_id.clone(),
-                    exit_id: id.clone(),
-                    entry_fill: AllocatedEntryFill {
-                        extrema: allocation.extrema,
-                        entry_price: allocation.entry_price,
-                        entry_bar_index: allocation.entry_bar_index,
-                        entry_time: allocation.entry_time,
-                        entry_commission: allocation.entry_commission,
-                        entry_metadata: allocation.entry_metadata.clone(),
+                self.record_netting_fill(
+                    allocation.trade_key,
+                    ClosedTradeFill {
+                        entry_id: allocation.entry_id.clone(),
+                        exit_id: id.clone(),
+                        entry_fill: AllocatedEntryFill {
+                            extrema: allocation.extrema,
+                            entry_price: allocation.entry_price,
+                            entry_bar_index: allocation.entry_bar_index,
+                            entry_time: allocation.entry_time,
+                            entry_commission: allocation.entry_commission,
+                            entry_metadata: allocation.entry_metadata.clone(),
+                        },
+                        exit_bar_index: bar_index,
+                        exit_time: time,
+                        exit_price: fill_price,
+                        qty: signed_qty,
+                        profit,
+                        commission,
+                        close_metadata: metadata.clone(),
                     },
-                    exit_bar_index: bar_index,
-                    exit_time: time,
-                    exit_price: fill_price,
-                    qty: signed_qty,
-                    profit,
-                    commission,
-                    close_metadata: metadata.clone(),
-                });
+                );
             }
             self.apply_reduction_cash_and_position(
                 close_cash,

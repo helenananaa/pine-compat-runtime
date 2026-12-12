@@ -57,6 +57,7 @@ impl HistoricalRuntime<'_> {
                 .current_bar
                 .ok_or_else(|| external_error("quantity sizing requires an active bar"))?;
             let equity = self.external_sizing_equity()?;
+            let stop = self.stop_limit_trigger(is_long, limit, stop);
             self.placement_order_qty(equity, bar.close, is_long, limit, stop)?
                 .ok_or_else(|| external_error("default order quantity is unavailable"))?
         };

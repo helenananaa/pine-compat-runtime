@@ -95,6 +95,7 @@ pub struct BrokerState {
     position_size: f64,
     avg_price: f64,
     next_close_metadata: StrategyOrderMetadata,
+    market_match: Option<closed_trades::MarketMatch>,
     next_exit_metadata: StrategyExitMetadata,
     next_exit_oca_name: Option<String>,
     entry_id: Option<String>,
@@ -174,10 +175,27 @@ impl BrokerState {
     // The market-close phase runs before market entries on the same tick.
     // Keep the replacement pending and let the fill-time pyramiding check
     // reject it if the position remains open.
-    fn has_pending_full_close_all(&self) -> bool {
+    fn has_pending_full_market_close(&self) -> bool {
         self.order_book.closes().iter().any(|close| {
-            close.kind == pending_closes::PendingCloseKind::CloseAll
-                && close.quantity == PendingCloseQuantity::Full
+            close.quantity == PendingCloseQuantity::Full
+                && close
+                    .public_id()
+                    .is_none_or(|id| self.open_position_size_for_entry(id) > 0.0)
+        })
+    }
+
+    // A preceding market reversal can free a pyramiding slot on the same
+    // tick. Admission at fill time still applies if that order was cancelled.
+    fn has_pending_reversal(&self, id: &str, bar_index: usize) -> bool {
+        self.order_book.entries().iter().any(|entry| {
+            entry.enforce_pyramiding
+                && entry.created_bar_index == bar_index
+                && entry.kind == pending_entries::PendingEntryKind::Market
+                && entry.id != id
+                && match entry.direction {
+                    pending_entries::PendingEntryDirection::Long => self.position_size < 0.0,
+                    pending_entries::PendingEntryDirection::Short => self.position_size > 0.0,
+                }
         })
     }
 
@@ -316,7 +334,8 @@ impl BrokerState {
         };
         if self.position_size >= 0.0
             && !self.can_open_long_entry()
-            && !self.has_pending_full_close_all()
+            && !self.has_pending_full_market_close()
+            && !self.has_pending_reversal(&id, created_bar_index)
         {
             return;
         }
@@ -453,7 +472,8 @@ impl BrokerState {
         };
         if self.position_size <= 0.0
             && !self.can_open_short_entry()
-            && !self.has_pending_full_close_all()
+            && !self.has_pending_full_market_close()
+            && !self.has_pending_reversal(&id, created_bar_index)
         {
             return;
         }

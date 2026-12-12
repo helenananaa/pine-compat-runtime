@@ -131,6 +131,7 @@ impl BrokerState {
             position_size: 0.0,
             avg_price: 0.0,
             next_close_metadata: StrategyOrderMetadata::default(),
+            market_match: None,
             next_exit_metadata: StrategyExitMetadata::default(),
             next_exit_oca_name: None,
             entry_id: None,
@@ -286,7 +287,7 @@ impl BrokerState {
         self.snap_fill_price(price) - self.slippage_price_offset
     }
 
-    pub(super) fn snap_fill_price(&self, price: f64) -> f64 {
+    pub(crate) fn snap_fill_price(&self, price: f64) -> f64 {
         let Some(tick) = self.price_tick else {
             return price;
         };

@@ -1,0 +1,175 @@
+use pine_runtime::{Bar, ChartContext, HistoricalRuntime, RequestEnvironment, RuntimeResult};
+use pine_sema::analyze_source;
+use pine_syntax::SourceFile;
+
+fn run(source: &str, candles: &[[f64; 4]]) -> RuntimeResult {
+    let analysis = analyze_source(&SourceFile::new("market-batch.pine", source));
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let program = analysis.hir.unwrap();
+    let chart = ChartContext::default()
+        .with_price_grid(1, 100)
+        .unwrap()
+        .with_quantity_precision(4)
+        .unwrap();
+    let mut runtime = HistoricalRuntime::with_request_environment(
+        &program,
+        RequestEnvironment::default().for_chart(chart),
+    );
+    for (i, &[open, high, low, close]) in candles.iter().enumerate() {
+        runtime
+            .append_bar(Bar {
+                time: 1_700_000_000_000 + i as i64 * 60_000,
+                open,
+                high,
+                low,
+                close,
+                volume: 100.,
+            })
+            .unwrap();
+    }
+    runtime.result()
+}
+
+#[test]
+fn a_queued_reversal_allows_a_return_to_the_original_side() {
+    for recalc in [false, true] {
+        let script = format!(
+            r#"//@version=5
+strategy("Pair", pyramiding=1, calc_on_order_fills={recalc})
+if bar_index==0 or bar_index==2
+    strategy.entry("L",strategy.long,qty=2)
+    strategy.entry("S",strategy.short,qty=2)
+if bar_index==4
+    strategy.close_all()
+"#
+        );
+        let s = run(&script, &[[100.; 4]; 6]).strategy.unwrap();
+        assert_eq!(s.trades.len(), 4);
+        assert_eq!(
+            s.trades.iter().map(|t| t.qty).collect::<Vec<_>>(),
+            [2., -2., 2., -2.]
+        );
+        assert_eq!(s.trades[2].entry_bar_index, 3);
+        assert_eq!(s.trades[2].exit_bar_index, 3);
+    }
+}
+
+#[test]
+fn cancelled_reversal_does_not_bypass_fill_time_pyramiding() {
+    let s = run(
+        r#"//@version=5
+strategy("Cancel",pyramiding=1)
+if bar_index==0
+    strategy.entry("L",strategy.long,qty=2)
+if bar_index==1
+    strategy.entry("S",strategy.short,qty=2)
+    strategy.entry("again",strategy.long,qty=3)
+    strategy.cancel("S")
+"#,
+        &[[100.; 4]; 4],
+    )
+    .strategy
+    .unwrap();
+    assert_eq!(s.orders.len(), 1);
+    assert_eq!(s.position.last().unwrap().size, 2.);
+}
+
+#[test]
+fn named_full_close_releases_a_slot_but_partial_close_does_not() {
+    let s = run(
+        r#"//@version=5
+strategy("Replace",pyramiding=1)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=2)
+if bar_index==1
+    strategy.close("A")
+    strategy.entry("B",strategy.long,qty=3)
+if bar_index==2
+    strategy.close("B",qty_percent=50)
+    strategy.entry("C",strategy.long,qty=4)
+if bar_index==3
+    strategy.close_all()
+"#,
+        &[[100.; 4]; 5],
+    )
+    .strategy
+    .unwrap();
+    assert_eq!(s.trades.len(), 3);
+    assert_eq!(s.trades[0].id, "A");
+    for t in &s.trades[1..] {
+        assert_eq!(t.id, "B");
+        assert_eq!(t.qty, 1.5);
+    }
+}
+
+#[test]
+fn simultaneous_market_matches_are_buy_first_but_keep_the_net_position() {
+    for (command, net) in [("entry", 3.), ("order", 1.)] {
+        let script = format!(
+            r#"//@version=5
+strategy("Sides",slippage=5)
+if bar_index==0
+    strategy.{command}("S",strategy.short,qty=2)
+    strategy.{command}("L",strategy.long,qty=3)
+plot(strategy.closedtrades.entry_id(0)=="L" and strategy.closedtrades.exit_id(0)=="S"?1:0)
+"#
+        );
+        let result = run(&script, &[[100.; 4]; 3]);
+        let s = result.strategy.unwrap();
+        assert_eq!(s.trades.len(), 1);
+        let t = &s.trades[0];
+        assert_eq!(t.id, "L");
+        assert_eq!(t.qty, 2.);
+        assert_eq!(t.entry_price, 100.05);
+        assert_eq!(t.exit_price, 99.95);
+        assert!((t.profit + 0.2).abs() < 1e-8);
+        assert_eq!(result.plots[0].values[1].as_f64(), Some(1.));
+        assert_eq!(s.position.last().unwrap().size, net);
+    }
+}
+
+#[test]
+fn a_short_from_an_earlier_observation_keeps_its_direction() {
+    let s = run(
+        r#"//@version=5
+strategy("Separate")
+if bar_index==0
+    strategy.entry("S",strategy.short,qty=2)
+if bar_index==1
+    strategy.entry("L",strategy.long,qty=3)
+"#,
+        &[[100.; 4]; 3],
+    )
+    .strategy
+    .unwrap();
+    assert_eq!(s.trades[0].qty, -2.);
+    assert_eq!(s.trades[0].id, "S");
+}
+
+#[test]
+fn stop_limit_activation_and_equity_sizing_share_the_tick_grid() {
+    for (side, stop, limit, price) in [
+        ("long", 100.001, 110., 100.01),
+        ("short", 99.999, 90., 99.99),
+    ] {
+        let script = format!(
+            r#"//@version=5
+strategy("Ticks",initial_capital=10000,default_qty_type=strategy.percent_of_equity,default_qty_value=25)
+if bar_index==0
+    strategy.entry("E",strategy.{side},stop={stop},limit={limit})
+"#
+        );
+        let s = run(&script, &[[100.; 4], [100., 102., 98., 100.]])
+            .strategy
+            .unwrap();
+        assert!((s.orders[0].price - price).abs() < 1e-8);
+        assert_eq!(
+            s.orders[0].qty.abs(),
+            (2500.0_f64 / price * 10000.).floor() / 10000.
+        );
+    }
+}

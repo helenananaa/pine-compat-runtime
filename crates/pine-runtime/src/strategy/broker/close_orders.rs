@@ -214,25 +214,28 @@ impl BrokerState {
             let signed_qty = direction.signed_quantity(allocation.quantity);
             let profit =
                 self.contract_value((price - allocation.entry_price) * signed_qty) - commission;
-            self.record_closed_trade_fill(ClosedTradeFill {
-                entry_id: allocation.entry_id.clone(),
-                exit_id: allocation.entry_id.clone(),
-                entry_fill: AllocatedEntryFill {
-                    extrema: allocation.extrema,
-                    entry_price: allocation.entry_price,
-                    entry_bar_index: allocation.entry_bar_index,
-                    entry_time: allocation.entry_time,
-                    entry_commission: allocation.entry_commission,
-                    entry_metadata: allocation.entry_metadata.clone(),
+            self.record_netting_fill(
+                allocation.trade_key,
+                ClosedTradeFill {
+                    entry_id: allocation.entry_id.clone(),
+                    exit_id: allocation.entry_id.clone(),
+                    entry_fill: AllocatedEntryFill {
+                        extrema: allocation.extrema,
+                        entry_price: allocation.entry_price,
+                        entry_bar_index: allocation.entry_bar_index,
+                        entry_time: allocation.entry_time,
+                        entry_commission: allocation.entry_commission,
+                        entry_metadata: allocation.entry_metadata.clone(),
+                    },
+                    exit_bar_index: bar_index,
+                    exit_time: time,
+                    exit_price: price,
+                    qty: signed_qty,
+                    profit,
+                    commission,
+                    close_metadata: metadata.clone(),
                 },
-                exit_bar_index: bar_index,
-                exit_time: time,
-                exit_price: price,
-                qty: signed_qty,
-                profit,
-                commission,
-                close_metadata: metadata.clone(),
-            });
+            );
             self.record_order_fill_alert_from_order_metadata(
                 &metadata,
                 StrategyOrderFillAlertEvent {

@@ -112,6 +112,10 @@ impl TradeLedger {
         self.append_trade(trade);
     }
 
+    pub(super) fn next_trade_key(&self) -> u64 {
+        self.next_trade_key
+    }
+
     fn append_trade(&mut self, mut trade: OpenTrade) {
         if !self.entry_sequence.contains_key(&trade.id) {
             let index = self.entry_sequence.len();

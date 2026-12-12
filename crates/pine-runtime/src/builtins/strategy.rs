@@ -393,6 +393,7 @@ impl<'a> HistoricalRuntime<'a> {
         };
         let limit = self.eval_optional_order_price(limit_expr)?;
         let stop = self.eval_optional_order_price(stop_expr)?;
+        let stop = self.stop_limit_trigger(is_long, limit, stop);
         let qty = if let Some(qty) = explicit_qty {
             qty
         } else {
@@ -533,6 +534,8 @@ impl<'a> HistoricalRuntime<'a> {
         };
         let limit = self.eval_optional_order_price(limit_expr)?;
         let stop = self.eval_optional_order_price(stop_expr)?;
+        let is_long = matches!(&direction, PineValue::String(value) if value == "strategy.long");
+        let stop = self.stop_limit_trigger(is_long, limit, stop);
         let qty = if let Some(qty) = explicit_qty {
             qty
         } else if matches!(
@@ -542,14 +545,8 @@ impl<'a> HistoricalRuntime<'a> {
         ) {
             let close = self.current_standard_bar.map_or(bar.close, |bar| bar.close);
             let equity = self.strategy_broker.equity_value(close);
-            self.placement_order_qty(
-                equity,
-                close,
-                matches!(&direction, PineValue::String(value) if value == "strategy.long"),
-                limit,
-                stop,
-            )?
-            .unwrap_or(f64::NAN)
+            self.placement_order_qty(equity, close, is_long, limit, stop)?
+                .unwrap_or(f64::NAN)
         } else {
             return Ok(PineValue::Void);
         };

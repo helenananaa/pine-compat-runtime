@@ -289,6 +289,12 @@ entry or an earlier pending market reversal can free capacity. Keep the
 subsequent entry pending and check capacity again at execution. Cancelling
 the reversal does not bypass this check.
 
+With FIFO partial exits, a reported close can consume the oldest trade
+while several originating entries still have unexited quantities. The
+broker tracks their pyramiding slots separately from the open trades
+visible to Pine. A direct close or a reducing generic order can release
+a slot. See the [pyramiding comparison](NATIVE_PYRAMIDING_20261212.md).
+
 When opposing market orders match within one broker observation, the closed
 portion reports the buy as entry and the sell as exit, including the
 corresponding IDs, comments and execution prices. Submission order still
@@ -856,12 +862,16 @@ optional `qty_percent` on those same supported trigger shapes. Stage 4 accepts
 `qty` and `qty_percent` together on those same supported trigger shapes, with
 fixed `qty` determining the reserved or filled quantity. Quantity forms evaluate
 once at placement time, must be finite and positive, and store an absolute
-requested close quantity on the single pending exit. With one open trade,
-the ordinary exit placement path uses that trade's original entry quantity
-for `qty_percent`, including after a partial reduction and when
-`from_entry` is omitted. A filled exit ID
-cannot be rearmed for that trade by repeating the call or changing its
-quantity. A new trade with the same entry ID gets its own exit history.
+requested close quantity on the single pending exit. The FIFO exit path
+sizes each matching entry separately. Each `qty_percent` uses the original
+entry quantity, including after a partial reduction and when `from_entry`
+is omitted. Repeating a filled exit ID cannot rearm it for that lot.
+A new trade with the same entry ID gets its own exit history. With
+pyramiding enabled, ordinary ungrouped partial stop, limit and bracket
+instructions can wait for later matching entries in the same position
+until cancelled. An instruction waiting for a new lot reserves no size.
+Limits submitted by `strategy.order` round down for buys and up for sells
+on the configured price grid, as for `strategy.entry`.
 Reservations and fills clamp to the remaining quantity. Omitted `qty` and omitted
 `qty_percent` keep the previous full-position behavior.
 

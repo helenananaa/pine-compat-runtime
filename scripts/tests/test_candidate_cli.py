@@ -42,6 +42,28 @@ class CandidateCliTests(unittest.TestCase):
                     )
                     self.assertEqual(json.loads(result.stdout)['plots'][0]['values'], [1, 2, 3, 4])
 
+    def test_forming_orders_see_the_supplied_open_before_the_final_close(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'opening.pine'
+            source.write_text(
+                '//@version=6\nstrategy("Opening tick")\n'
+                'if bar_index == 0\n    strategy.entry("L", strategy.long, qty=1, limit=110)\n'
+                'plot(strategy.position_size)\n', encoding='utf-8',
+            )
+            bars = Path(folder) / 'bars.csv'
+            bars.write_text(
+                'time,open,high,low,close,volume\n'
+                '1,120,120,120,120,1\n2,100,115,99,104,10\n', encoding='utf-8',
+            )
+            for mode in ('run', 'run-realtime-history', 'run-realtime-forming'):
+                result = subprocess.run(
+                    [str(self.binary), mode, str(source), '--bars', str(bars)],
+                    cwd=ROOT, text=True, capture_output=True, check=True,
+                )
+                strategy = json.loads(result.stdout)['strategy']
+                self.assertEqual([order['price'] for order in strategy['orders']], [100], mode)
+                self.assertEqual(strategy['position'][-1]['avgPrice'], 100, mode)
+
     def test_version_and_public_macd_fixture_are_stable_across_launches(self):
         version = subprocess.run(
             [str(self.binary), '--version'], cwd=ROOT, text=True, capture_output=True, check=True,

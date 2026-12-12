@@ -321,17 +321,32 @@ fn run_realtime(
         let confirmed_execution_time = execution_times
             .as_ref()
             .and_then(|values| values.last().copied());
-        let mutated = pine_runtime::Bar {
-            time: last.time,
-            open: last.open + 3.0,
-            high: last.high + 9.0,
-            low: last.low - 7.0,
-            close: last.close + 5.0,
-            volume: last.volume + 11.0,
+        let preview = if options.standard_ohlc_path.is_some() {
+            // The standard-price provider keys its observations by the
+            // exact synthetic chart update. Keep its existing lookup key.
+            pine_runtime::Bar {
+                time: last.time,
+                open: last.open + 3.0,
+                high: last.high + 9.0,
+                low: last.low - 7.0,
+                close: last.close + 5.0,
+                volume: last.volume + 11.0,
+            }
+        } else {
+            // A pending order can fill on the first observed close and
+            // survive rollback. Only the open is known at this point.
+            pine_runtime::Bar {
+                time: last.time,
+                open: last.open,
+                high: last.open,
+                low: last.open,
+                close: last.open,
+                volume: 0.0,
+            }
         };
         for (update, execution_time) in [
             (
-                BarUpdate::forming(mutated),
+                BarUpdate::forming(preview),
                 confirmed_execution_time.map(|value| value.saturating_sub(2)),
             ),
             (

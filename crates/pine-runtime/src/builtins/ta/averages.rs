@@ -22,7 +22,16 @@ impl<'a> HistoricalRuntime<'a> {
         let Some(length) = usize::try_from(length).ok() else {
             return Ok(PineValue::Na);
         };
-        let window = self.update_rolling_window_for_bar(call_site_id, source, length);
+        let window = self
+            .ta_state
+            .rolling_windows
+            .entry(RollingWindowKey::Single(call_site_id))
+            .or_default();
+        window.push_sma_for_bar(
+            source.as_f64().filter(|value| value.is_finite()),
+            length,
+            self.bars,
+        );
         if !window.is_ready(length) {
             return Ok(PineValue::Na);
         }

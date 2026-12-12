@@ -2,6 +2,30 @@ use std::collections::VecDeque;
 
 use super::*;
 
+#[test]
+fn sma_restores_roundoff_after_replacement_shrink_and_discard() {
+    let mut window = RollingWindowState::default();
+    window.push_sma_for_bar(Some(1e16), 3, 0);
+    window.push_sma_for_bar(Some(1.0), 3, 1);
+    let checkpoint = window.clone();
+    window.push_sma_for_bar(Some(0.0), 1, 2);
+    assert_eq!(window.sum, 0.0);
+    window.push_sma_for_bar(Some(-1e16), 3, 2);
+    assert_eq!(window.mean(3), 1.0 / 3.0);
+    window.discard_for_bar(2);
+    window.push_sma_for_bar(None, 2, 2);
+    assert!(!window.is_ready(2));
+    window.push_sma_for_bar(Some(2.0), 3, 2);
+    assert_eq!(window.sum, 10_000_000_000_000_004.0);
+    window.push_sma_for_bar(Some(3.0), 3, 3);
+    assert_eq!(window.mean(3), 2.0);
+
+    let mut replay = checkpoint;
+    replay.push_sma_for_bar(Some(2.0), 3, 2);
+    replay.push_sma_for_bar(Some(3.0), 3, 3);
+    assert_eq!(window, replay);
+}
+
 fn bits(value: f64) -> u64 {
     value.to_bits()
 }

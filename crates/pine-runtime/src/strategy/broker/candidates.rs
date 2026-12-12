@@ -202,7 +202,20 @@ impl BrokerState {
                     PendingExitTrigger::Trailing(trailing) => trailing.spec.fixed_stop,
                     _ => None,
                 };
-                if stop.is_some_and(|price| exit_stop_marketable(direction, mark, price)) {
+                // A deferred limit can be through its price at the first
+                // eligible extreme. Give it the better observed fill price.
+                let limit = match &pending.trigger {
+                    PendingExitTrigger::Limit(price) => Some(*price),
+                    PendingExitTrigger::Bracket { upside, .. } => Some(*upside),
+                    _ => None,
+                };
+                if stop.is_some_and(|price| exit_stop_marketable(direction, mark, price))
+                    || (pending.last_update_bar_index == bar_index
+                        && mark == leg.from.price
+                        && limit.is_some_and(|price| {
+                            exit_limit_marketable(direction, mark, price, verify)
+                        }))
+                {
                     candidates.push(exit_fill_candidate(
                         pending, leg.index, mark, mark, generation,
                     ));

@@ -461,6 +461,78 @@ if bar_index==1
 }
 
 #[test]
+fn reentry_at_the_first_extreme_waits_for_the_second_to_exit() {
+    for trigger in ["stop=120", "limit=80", "stop=120, limit=125"] {
+        let source = format!(
+            r#"//@version=5
+strategy("Reentry", calc_on_order_fills=true)
+if bar_index==0 or bar_index==1
+    strategy.entry("A",strategy.long,qty=1)
+if bar_index==1 and strategy.position_size>0
+    strategy.exit("X","A",{trigger})
+"#
+        );
+        let s = run(&source, &[[100.; 4], [100., 115., 95., 105.]])
+            .strategy
+            .unwrap();
+        assert_eq!(
+            s.trades
+                .iter()
+                .map(|t| (t.entry_price, t.exit_price))
+                .collect::<Vec<_>>(),
+            [(100., 100.), (95., 115.)],
+            "{trigger}"
+        );
+    }
+}
+
+#[test]
+fn opening_reversal_cannot_reuse_the_open_or_the_first_leg_for_a_new_stop() {
+    let source = r#"//@version=5
+strategy("Reversal", calc_on_order_fills=true)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1)
+if bar_index==1
+    strategy.entry("B",strategy.short,qty=1)
+    if strategy.position_size<0
+        strategy.exit("X","B",stop=105)
+"#;
+    let s = run(source, &[[100.; 4], [100., 110., 80., 108.], [107.; 4]])
+        .strategy
+        .unwrap();
+    assert_eq!(
+        s.trades
+            .iter()
+            .map(|t| (t.entry_price, t.exit_price, t.exit_bar_index))
+            .collect::<Vec<_>>(),
+        [(100., 100., 1), (100., 110., 1), (80., 107., 2)]
+    );
+}
+
+#[test]
+fn a_price_entry_filled_at_the_open_can_still_exit_on_the_first_leg() {
+    for (trigger, expected) in [("stop=97", 97.), ("stop=120", 100.)] {
+        let source = format!(
+            r#"//@version=5
+strategy("Opening limit", calc_on_order_fills=true)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1,limit=200)
+if strategy.position_size>0
+    strategy.exit("X","A",{trigger})
+"#
+        );
+        let s = run(&source, &[[104.; 4], [100., 115., 95., 105.]])
+            .strategy
+            .unwrap();
+        assert_eq!(s.trades.len(), 1);
+        assert_eq!(
+            (s.trades[0].entry_price, s.trades[0].exit_price),
+            (100., expected)
+        );
+    }
+}
+
+#[test]
 fn standalone_order_limits_use_the_same_grid_as_entry_limits() {
     for (direction, limit, expected) in [("long", 99.999, 99.99), ("short", 100.001, 100.01)] {
         let source = format!(

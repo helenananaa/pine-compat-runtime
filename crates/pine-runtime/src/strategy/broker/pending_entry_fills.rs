@@ -114,18 +114,23 @@ impl BrokerState {
         &mut self,
         tick: EntryPathTick,
     ) -> Option<PathEventOutcome> {
-        self.take_path_event_before(tick, self.next_order_sequence())
+        self.take_path_event_before(tick, self.next_order_sequence(), &(0..0))
     }
 
     pub(crate) fn take_path_event_before(
         &mut self,
         tick: EntryPathTick,
         cutoff: u64,
+        deferred_exits: &std::ops::Range<u64>,
     ) -> Option<PathEventOutcome> {
         let winner = self
             .collect_path_leg_candidates_from(tick.bar_index, tick.leg, tick.path_kind, tick.mark)
             .into_iter()
             .filter(|candidate| candidate.eligible_at_mark(tick.mark, cutoff))
+            .filter(|candidate| {
+                candidate.event_kind != BrokerCandidateEvent::ExitFill
+                    || !deferred_exits.contains(&candidate.creation_sequence)
+            })
             .find(|candidate| {
                 matches!(
                     candidate.event_kind,

@@ -363,7 +363,7 @@ impl HistoricalRuntime<'_> {
             // The opening script can have placed orders even when it
             // does not request a recalculation on fills.
             self.strategy_broker.allow_same_bar_price_fills(true);
-            let walked = self.walk_one_host_bar(bar_index, bar.time, &host);
+            let walked = self.walk_one_host_bar(bar_index, bar.time, &host, 0..0);
             self.strategy_broker
                 .allow_same_bar_price_fills(self.program.strategy_settings.calc_on_order_fills);
             walked?;
@@ -444,6 +444,7 @@ impl HistoricalRuntime<'_> {
             open: open_price,
             ..bar
         };
+        let mut deferred_at_open = 0..0;
         for step in steps {
             self.strategy_scheduler.set_fill_step(step);
             let filled = self.apply_historical_fill_step(step, bar_index, open_bar);
@@ -467,13 +468,16 @@ impl HistoricalRuntime<'_> {
                     self.strategy_broker
                         .fill_same_bar_market_entries(bar_index, bar.time, open_price);
                 }
-                self.recalculate_after_fill(
-                    self.strategy_broker.public_fill_event_count() > before,
-                    open_price,
-                )?;
+                if self.strategy_broker.public_fill_event_count() > before {
+                    // The initial market entry can place a bracket for this open.
+                    // A second market fill has consumed that opportunity already.
+                    let start = self.strategy_broker.next_order_sequence();
+                    self.recalculate_after_fill(true, open_price)?;
+                    deferred_at_open = start..self.strategy_broker.next_order_sequence();
+                }
             }
         }
-        self.walk_host_sequence(bar_index, bar.time, &sequence.bars)?;
+        self.walk_host_sequence(bar_index, bar.time, &sequence.bars, deferred_at_open)?;
         self.trace_strategy_phase(StrategyBarPhase::TradeExtremes);
         self.trace_strategy_phase(StrategyBarPhase::MarginCall);
         Ok(())
@@ -552,6 +556,7 @@ impl HistoricalRuntime<'_> {
         chart_bar_index: usize,
         chart_time: i64,
         hosts: &[MagnifierHostBar],
+        mut deferred_at_open: std::ops::Range<u64>,
     ) -> Result<(), RuntimeError> {
         // Every host open is a new order observation, including an open equal to
         // the previous close. Orders placed at that close can fill at the open.
@@ -562,7 +567,12 @@ impl HistoricalRuntime<'_> {
                 previous_close: previous.close,
                 next_open: first.bar.open,
             };
-            self.observe_host_open_gap(chart_bar_index, chart_time, first, gap)?;
+            let cutoff = if deferred_at_open.is_empty() {
+                self.strategy_broker.next_order_sequence()
+            } else {
+                deferred_at_open.start
+            };
+            self.observe_host_open_gap(chart_bar_index, chart_time, first, gap, cutoff)?;
         }
         for (index, host) in hosts.iter().enumerate() {
             if index > 0 {
@@ -570,9 +580,15 @@ impl HistoricalRuntime<'_> {
                     previous_close: hosts[index - 1].bar.close,
                     next_open: host.bar.open,
                 };
-                self.observe_host_open_gap(chart_bar_index, chart_time, host, gap)?;
+                let cutoff = self.strategy_broker.next_order_sequence();
+                self.observe_host_open_gap(chart_bar_index, chart_time, host, gap, cutoff)?;
             }
-            self.walk_one_host_bar(chart_bar_index, chart_time, host)?;
+            self.walk_one_host_bar(
+                chart_bar_index,
+                chart_time,
+                host,
+                std::mem::take(&mut deferred_at_open),
+            )?;
         }
         if let Some(last) = hosts.last() {
             self.strategy_scheduler.last_host_bar = Some(last.bar);
@@ -587,6 +603,7 @@ impl HistoricalRuntime<'_> {
         chart_time: i64,
         host: &MagnifierHostBar,
         gap: MagnifierHostGap,
+        cutoff: u64,
     ) -> Result<(), RuntimeError> {
         self.strategy_scheduler.set_host_path_cursor(
             host.host_bar_index,
@@ -613,7 +630,6 @@ impl HistoricalRuntime<'_> {
             long_blocked_at_path_start: long_blocked,
             short_blocked_at_path_start: short_blocked,
         };
-        let cutoff = self.strategy_broker.next_order_sequence();
         let mut steps = 0_u32;
         loop {
             steps += 1;
@@ -648,6 +664,7 @@ impl HistoricalRuntime<'_> {
         chart_bar_index: usize,
         chart_time: i64,
         host: &MagnifierHostBar,
+        mut deferred_exits: std::ops::Range<u64>,
     ) -> Result<(), RuntimeError> {
         let bar = host.bar;
         let Some(path) = HistoricalPath::from_validated_bar(&bar) else {
@@ -698,8 +715,14 @@ impl HistoricalRuntime<'_> {
                     self.strategy_broker
                         .flatten_if_risk_blocked(chart_bar_index, chart_time, mark);
                 }
+                // A market fill at a high or low consumes that observation.
+                // Exits created by its script pass first see the next extreme
+                // (or the next open). Existing orders can still cross on this leg.
+                let start = self.strategy_broker.next_order_sequence();
                 self.recalculate_after_fill(filled, mark)?;
+                deferred_exits = start..self.strategy_broker.next_order_sequence();
             }
+            let mut cutoff = self.strategy_broker.next_order_sequence();
             self.strategy_scheduler.set_host_path_cursor(
                 host.host_bar_index,
                 StrategyPathPhase::PathLeg,
@@ -714,7 +737,6 @@ impl HistoricalRuntime<'_> {
                 mark,
             );
             self.observe_path_mark(chart_bar_index, chart_time, mark);
-            let mut cutoff = self.strategy_broker.next_order_sequence();
             let mut steps = 0_u32;
             loop {
                 steps += 1;
@@ -737,6 +759,7 @@ impl HistoricalRuntime<'_> {
                         short_blocked_at_path_start: short_blocked,
                     },
                     cutoff,
+                    &deferred_exits,
                 ) else {
                     mark = leg.to.price;
                     self.strategy_scheduler.set_host_path_cursor(

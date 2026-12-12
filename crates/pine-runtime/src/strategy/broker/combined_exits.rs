@@ -22,6 +22,24 @@ pub(crate) struct CombinedExitSpec {
     pub(crate) compare_relative: bool,
 }
 
+// The tolerance applies to the activation price measured in chart ticks.
+// Preserve the order of the native grid operations. At the boundary, the
+// same distance (e.g. 20.0001 ticks) rounds differently across entry prices.
+fn zero_offset_activation_ticks(entry: f64, sign: f64, ticks: f64, mintick: f64) -> f64 {
+    let entry_ticks = entry / mintick;
+    let grid_entry = entry_ticks.round();
+    if ticks < 0.0 || !entry_ticks.is_finite() || (entry_ticks - grid_entry).abs() > 1e-8 {
+        return ticks;
+    }
+    let price = grid_entry * mintick + sign * (ticks * mintick);
+    let level = price / mintick;
+    if (level - level.round()).abs() <= 1e-4 {
+        ticks.round()
+    } else {
+        ticks
+    }
+}
+
 impl BrokerState {
     pub(crate) fn place_combined_exit(
         &mut self,
@@ -221,16 +239,9 @@ impl BrokerState {
             spec.compare_relative,
             direction == TradeDirection::Long,
         );
-        // For a zero-offset trail paired with a stop, native fills treat
-        // 20.00005 ticks as 20 but 17.0023 as 18. Use a small tick-based
-        // allowance at positive integers, leaving fixed legs untouched.
         let activation_ticks = spec.trail_points.map(|ticks| {
-            if spec.stop.is_some()
-                && spec.trail_offset == Some(0.0)
-                && ticks >= 1.0
-                && ticks.fract() <= 1e-4
-            {
-                ticks.floor()
+            if spec.stop.is_some() && spec.trail_offset == Some(0.0) {
+                zero_offset_activation_ticks(entry_price, sign, ticks, spec.mintick)
             } else {
                 ticks
             }

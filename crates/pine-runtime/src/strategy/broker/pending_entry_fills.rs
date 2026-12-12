@@ -111,13 +111,13 @@ impl BrokerState {
         // A zero-offset stop already at the previous close can fill before
         // the opening market batch. A trail newly activated or ratcheted
         // at this open has already consumed the opening observation.
-        let adverse_gap = if self.position_size > 0.0 {
-            gap.next_open < gap.previous_close
+        let reached_prior_stop = if self.position_size > 0.0 {
+            gap.next_open <= gap.previous_close
         } else {
-            gap.next_open > gap.previous_close
+            gap.next_open >= gap.previous_close
         };
         let carried_trail = winner.event_kind == BrokerCandidateEvent::ExitFill
-            && adverse_gap
+            && reached_prior_stop
             && self.order_book.exits().iter().any(|exit| {
                 let PendingExitTrigger::Trailing(trail) = &exit.trigger else {
                     return false;

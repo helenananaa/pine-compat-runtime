@@ -150,6 +150,7 @@ fn zero_offset_activation_respects_the_near_integer_tick_boundary() {
     for (args, expected) in [
         ("stop=90,trail_points=20.00005", 100.20),
         ("stop=90,trail_points=17.0023", 100.18),
+        ("stop=90,trail_points=0.00009", 100.00),
         ("stop=90,trail_points=0.1", 100.01),
         ("stop=90,profit=20.00005", 100.21),
     ] {
@@ -171,7 +172,28 @@ if strategy.position_size>0
 }
 
 #[test]
-fn carried_zero_offset_exit_allows_open_reentry_only_on_an_adverse_gap() {
+fn zero_offset_tolerance_is_measured_on_the_activation_price() {
+    let source = r#"//@version=5
+strategy("Activation grid",calc_on_order_fills=true)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1)
+if strategy.position_size>0
+    strategy.exit("X","A",stop=90,trail_points=20.0001)
+"#;
+    for (entry, expected) in [(180.64, 180.85), (166.27, 166.47)] {
+        let s = run(
+            source,
+            &[[entry; 4], [entry, entry + 2., entry - 1., entry]],
+        )
+        .strategy
+        .unwrap();
+        assert_eq!(s.trades.len(), 1);
+        assert!((s.trades[0].exit_price - expected).abs() < 1e-8, "{entry}");
+    }
+}
+
+#[test]
+fn carried_zero_offset_exit_allows_open_reentry_unless_the_stop_ratchets() {
     let script = r#"//@version=5
 strategy("Carried trail",calc_on_order_fills=true)
 if bar_index==0
@@ -183,7 +205,7 @@ if bar_index==3 and strategy.closedtrades==1
 if strategy.position_size<0
     strategy.exit("Y","B",stop=80)
 "#;
-    for (open, entry, exit) in [(103., 103., 107.), (105., 107., 95.)] {
+    for (open, entry, exit) in [(103., 103., 107.), (104., 104., 107.), (105., 107., 95.)] {
         let s = run(
             script,
             &[

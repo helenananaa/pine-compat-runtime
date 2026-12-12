@@ -69,6 +69,9 @@ but an explicitly supplied timestamp must match the input row.
   supplied last bar. Standard fill prices come from the provider. Without
   `--standard-ohlc`, the first observation uses the supplied open for all
   four prices and zero volume. The second uses the full last bar in both modes.
+  Only the chart-only CSV replay infers broker crossings between those
+  observations. With a standard OHLC provider each observation remains
+  an explicit tick, including its existing lookup key and execution time.
 - Python: add `"chartType": "heikinashi"` to `request_bars["$chart"]`, alongside
   its required `minMove` and `priceScale`, and put the schema-1 object under
   `request_bars["$standardOhlc"]`.

@@ -593,6 +593,18 @@ for that realtime update. A non-calculating update preserves the latest user
 state and visible output. Confirmation commits the resulting bar history;
 `confirmed_result()` remains the last committed snapshot until then.
 See LIVE_TICK_REFERENCE_AUDIT.md for native coverage and unresolved input limits.
+
+For **offline** replay, `RealtimeRuntime::preview_inferred_ohlc` accepts a
+complete chart bar after a forming observation with all four prices at
+the open and zero volume. The broker walks the inferred chart legs once,
+using the orders left by the opening update. It skips the opening gap and
+opening market batch already processed. The preview is speculative until
+a separate confirmation. Scripts calculating on every tick can change
+orders on the opening observation, so a synthetic replay may produce a
+different stop price from a historical bar. Ordinary feed updates and
+provider-supplied standard OHLC observations keep their point semantics.
+See the [forming replay checks](NATIVE_FORMING_REPLAY_20261212.md).
+
 Historical price-based fills on a bar run through a deterministic fill-path:
 market closes and entries at open, then the selected open-high-low-close or
 open-low-high-close walk. Same-tick pyramiding still fills every eligible

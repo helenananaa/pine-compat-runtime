@@ -81,14 +81,16 @@ impl SeriesRetention {
         }
     }
 
+    // The compiler describes reads before the script's storage caps apply.
+    pub(crate) fn declared_depth_for(&self, series_id: SeriesId) -> Option<usize> {
+        (!self.dynamic_series.contains(&series_id))
+            .then(|| self.static_depths.get(&series_id).copied().unwrap_or(0))
+    }
+
     pub(crate) fn max_depth_for(&self, series_id: SeriesId) -> Option<usize> {
-        let base_depth = if self.dynamic_series.contains(&series_id) {
-            self.max_bars_back
-        } else {
-            let static_depth = self.static_depths.get(&series_id).copied().unwrap_or(0);
-            Some(self.max_bars_back.map_or(static_depth, |max_bars_back| {
-                static_depth.min(max_bars_back)
-            }))
+        let base_depth = match self.declared_depth_for(series_id) {
+            None => self.max_bars_back,
+            Some(depth) => Some(self.max_bars_back.map_or(depth, |cap| depth.min(cap))),
         };
         match (
             base_depth,

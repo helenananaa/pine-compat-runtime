@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -21,6 +22,25 @@ class CandidateCliTests(unittest.TestCase):
             a['executable'] for a in artifacts
             if a.get('executable') and a.get('target', {}).get('name') == 'pine-compat'
         ))
+
+    def test_nested_calls_fit_the_cli_stack_in_each_execution_mode(self):
+        # Run the actual binary: the Rust test harness gives workers a
+        # different stack from the Windows executable's main thread.
+        expr = 'math.abs(' * 18 + 'close' + ')' * 18
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'nested.pine'
+            source.write_text(
+                f'//@version=6\nindicator("Nested calls")\nplot({expr})\n',
+                encoding='utf-8',
+            )
+            for mode in ('run', 'run-incremental', 'run-realtime-history', 'run-realtime-forming'):
+                with self.subTest(mode=mode):
+                    result = subprocess.run(
+                        [str(self.binary), mode, str(source), '--bars',
+                         str(ROOT / 'tests/fixtures/runtime/bars.csv')],
+                        cwd=ROOT, text=True, capture_output=True, check=True,
+                    )
+                    self.assertEqual(json.loads(result.stdout)['plots'][0]['values'], [1, 2, 3, 4])
 
     def test_version_and_public_macd_fixture_are_stable_across_launches(self):
         version = subprocess.run(

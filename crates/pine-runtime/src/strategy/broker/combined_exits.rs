@@ -32,6 +32,15 @@ impl BrokerState {
         bar_index: usize,
         metadata: StrategyExitMetadata,
     ) {
+        if self
+            .order_book
+            .exits()
+            .find_by_identity_and_key(&id, &from_entry, None)
+            .is_some_and(|exit| exit.trigger == PendingExitTrigger::Inactive)
+        {
+            self.order_book
+                .remove_exit_by_identity_and_key(&id, &from_entry, None);
+        }
         if from_entry.is_empty() {
             let targets = (0..self.trade_ledger.open_count())
                 .filter_map(|i| self.trade_ledger.open_at(i).map(|trade| trade.key))

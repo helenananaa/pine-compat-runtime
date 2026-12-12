@@ -1,4 +1,20 @@
 use super::StrategyOrderMetadata;
+use std::{cmp::Reverse, collections::HashMap, sync::Arc};
+
+// The queue belongs to the exit submission, not the FIFO ledger. The
+// bucket order is an observed tie-break for simultaneous all-entry fills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ExitQueue {
+    next_key: u64,
+    mask: u32,
+}
+
+fn entry_bucket(id: &str, mask: u32) -> u32 {
+    let hash = id.encode_utf16().fold(0_u32, |h, unit| {
+        h.wrapping_mul(31).wrapping_add(u32::from(unit))
+    });
+    (hash ^ (hash >> 16)) & mask
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum TradeDirection {
@@ -18,6 +34,7 @@ impl TradeDirection {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct OpenTrade {
+    pub(super) filled_all_entry_exits: Vec<String>,
     pub(super) extrema: super::trade_extrema::TradeExtrema,
     pub(super) key: u64,
     pub(super) id: String,
@@ -70,6 +87,7 @@ pub(super) struct TradeLedger {
     open_trades: Vec<OpenTrade>,
     net_position: NetPosition,
     next_trade_key: u64,
+    entry_sequence: Arc<HashMap<String, usize>>,
 }
 
 impl TradeLedger {
@@ -95,10 +113,73 @@ impl TradeLedger {
     }
 
     fn append_trade(&mut self, mut trade: OpenTrade) {
+        if !self.entry_sequence.contains_key(&trade.id) {
+            let index = self.entry_sequence.len();
+            Arc::make_mut(&mut self.entry_sequence).insert(trade.id.clone(), index);
+        }
         trade.key = self.next_trade_key;
         self.next_trade_key = self.next_trade_key.saturating_add(1);
         self.open_trades.push(trade);
         self.rebuild_net_position();
+    }
+
+    pub(super) fn exit_queue(&self) -> ExitQueue {
+        let mut buckets = 16_u32;
+        while self.entry_sequence.len() > (buckets as usize / 4) * 3 && buckets < (1 << 30) {
+            buckets *= 2;
+        }
+        ExitQueue {
+            next_key: self.next_trade_key,
+            mask: buckets - 1,
+        }
+    }
+
+    pub(super) fn order_exit_slices(
+        &self,
+        queue: ExitQueue,
+        sizes: &mut [super::pending_exits::ExitSlice],
+    ) {
+        if sizes.len() < 2 {
+            return;
+        }
+        // Equal IDs keep their original lot order. Orders attached to
+        // subsequent fills enter at the tail, after the existing groups.
+        sizes.sort_by_cached_key(|slice| {
+            if slice.key < queue.next_key
+                && let Ok(index) = self.open_trades.binary_search_by_key(&slice.key, |t| t.key)
+            {
+                let id = &self.open_trades[index].id;
+                return (
+                    entry_bucket(id, queue.mask),
+                    Reverse(self.entry_sequence[id]),
+                );
+            }
+            (u32::MAX, Reverse(0))
+        });
+    }
+
+    // A FIFO allocation can reduce a different trade from the one that
+    // submitted the exit. Track the originating lot until it closes.
+    pub(super) fn record_all_entry_exit(
+        &mut self,
+        id: &str,
+        slices: &[super::pending_exits::ExitSlice],
+        mut filled: f64,
+    ) {
+        for slice in slices {
+            if filled <= 0.0 {
+                break;
+            }
+            if slice.qty <= 0.0 {
+                continue;
+            }
+            filled -= slice.qty;
+            if let Ok(index) = self.open_trades.binary_search_by_key(&slice.key, |t| t.key) {
+                self.open_trades[index]
+                    .filled_all_entry_exits
+                    .push(id.to_owned());
+            }
+        }
     }
 
     pub(super) fn update_extremes(&mut self, high: f64, low: f64, rate: f64) {
@@ -139,6 +220,16 @@ impl TradeLedger {
         from_entry: Option<&str>,
         requested_quantity: f64,
     ) -> Vec<TradeAllocation> {
+        self.allocate_fifo(direction, from_entry, requested_quantity, 0.0)
+    }
+
+    pub(super) fn allocate_fifo(
+        &self,
+        direction: TradeDirection,
+        from_entry: Option<&str>,
+        requested_quantity: f64,
+        grid_tolerance: f64,
+    ) -> Vec<TradeAllocation> {
         if !requested_quantity.is_finite() || requested_quantity <= 0.0 {
             return Vec::new();
         }
@@ -156,6 +247,12 @@ impl TradeLedger {
                 break;
             }
 
+            // A sum of grid-sized slices can differ from the same lots
+            // debited in FIFO order by a few ULPs. Consume the exact lot
+            // at that boundary without dropping unquantized residuals.
+            if (remaining - trade.quantity).abs() <= grid_tolerance {
+                remaining = trade.quantity;
+            }
             let quantity = remaining.min(trade.quantity);
             if quantity <= 0.0 {
                 continue;

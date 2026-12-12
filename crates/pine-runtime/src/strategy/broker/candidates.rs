@@ -44,6 +44,15 @@ pub(super) struct BrokerCandidate {
 }
 
 impl BrokerCandidate {
+    // A fill recalculation may submit another exit at the price just
+    // consumed. Earlier peers can still fill there, but the new order
+    // must wait for another tick or a later crossing.
+    pub(super) fn eligible_at_mark(&self, mark: f64, cutoff: u64) -> bool {
+        self.event_kind != BrokerCandidateEvent::ExitFill
+            || self.crossing_price != mark
+            || self.creation_sequence < cutoff
+    }
+
     fn user_before_synthetic_rank(&self) -> u8 {
         match self.event_kind {
             BrokerCandidateEvent::MarginCall => 1,
@@ -140,6 +149,16 @@ impl BrokerState {
         leg: PathLeg,
         path_kind: HistoricalPathKind,
     ) -> Vec<BrokerCandidate> {
+        self.collect_path_leg_candidates_from(bar_index, leg, path_kind, leg.from.price)
+    }
+
+    pub(super) fn collect_path_leg_candidates_from(
+        &self,
+        bar_index: usize,
+        leg: PathLeg,
+        path_kind: HistoricalPathKind,
+        mark: f64,
+    ) -> Vec<BrokerCandidate> {
         let generation = self.event_generation;
         let high = leg.from.price.max(leg.to.price);
         let low = leg.from.price.min(leg.to.price);
@@ -172,6 +191,23 @@ impl BrokerState {
             }
             if !self.pending_exit_has_position(pending) {
                 continue;
+            }
+            // A stop attached to an entry can already be marketable when
+            // the entry fills partway through the leg. Its earlier crossing
+            // is behind the cursor, so execute at the first available mark.
+            if mark != leg.from.price || pending.last_update_bar_index == bar_index {
+                let stop = match &pending.trigger {
+                    PendingExitTrigger::Stop(price) => Some(*price),
+                    PendingExitTrigger::Bracket { downside, .. } => Some(*downside),
+                    PendingExitTrigger::Trailing(trailing) => trailing.spec.fixed_stop,
+                    _ => None,
+                };
+                if stop.is_some_and(|price| exit_stop_marketable(direction, mark, price)) {
+                    candidates.push(exit_fill_candidate(
+                        pending, leg.index, mark, mark, generation,
+                    ));
+                    continue;
+                }
             }
             // Decimal chart extremes can arrive one binary ULP either side
             // of a tick. Fixed exit triggers compare on that tick, but their
@@ -858,6 +894,7 @@ fn exit_gap_candidates(
 ) -> Vec<BrokerCandidate> {
     let fill = || exit_fill_candidate(pending, 0, open, open, generation);
     match &pending.trigger {
+        PendingExitTrigger::Inactive => Vec::new(),
         PendingExitTrigger::Stop(price) => exit_stop_marketable(direction, open, *price)
             .then(fill)
             .into_iter()

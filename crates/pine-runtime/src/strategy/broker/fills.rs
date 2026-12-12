@@ -1,8 +1,8 @@
 use super::{
     BrokerState, StrategyExitMetadata, StrategyOrderFillAlertEvent, StrategyOrderMetadata,
     closed_trades::{AllocatedEntryFill, ClosedTradeFill},
-    ledger::TradeDirection,
-    pending_exits::{PendingExit, PendingExitTrigger},
+    ledger::{TradeAllocation, TradeDirection},
+    pending_exits::{ExitSlice, PendingExit, PendingExitQuantity, PendingExitTrigger},
 };
 use crate::{RuntimeDiagnostic, StrategyOrderEvent};
 
@@ -12,6 +12,40 @@ enum StrategyExitFillAlertKind {
     Loss,
     Trailing,
     Generic,
+}
+
+// FIFO can assign several exit slices to the same oldest lot. Split
+// public records at those boundaries but debit the ledger once per lot.
+fn split_exit_records(
+    allocations: &[TradeAllocation],
+    sizes: &[ExitSlice],
+    grid_tolerance: f64,
+) -> Vec<TradeAllocation> {
+    let mut sizes = sizes
+        .iter()
+        .map(|slice| slice.qty)
+        .filter(|size| *size > 0.0);
+    let mut left = sizes.next().unwrap_or(f64::INFINITY);
+    let mut records = Vec::with_capacity(allocations.len());
+    for allocation in allocations {
+        let mut rest = allocation.clone();
+        while left < rest.quantity && rest.quantity - left > grid_tolerance {
+            let mut part = rest.clone();
+            part.quantity = left;
+            part.entry_commission *= left / rest.quantity;
+            rest.quantity -= left;
+            rest.entry_commission -= part.entry_commission;
+            records.push(part);
+            left = sizes.next().unwrap_or(f64::INFINITY);
+        }
+        if left - rest.quantity <= grid_tolerance {
+            left = sizes.next().unwrap_or(f64::INFINITY);
+        } else {
+            left -= rest.quantity;
+        }
+        records.push(rest);
+    }
+    records
 }
 
 fn exit_comment(
@@ -65,7 +99,9 @@ fn pending_exit_alert_kind(
             downside: _,
             upside,
         } if raw_exit_price == *upside => StrategyExitFillAlertKind::Profit,
-        PendingExitTrigger::Bracket { .. } => StrategyExitFillAlertKind::Generic,
+        PendingExitTrigger::Inactive | PendingExitTrigger::Bracket { .. } => {
+            StrategyExitFillAlertKind::Generic
+        }
     }
 }
 
@@ -89,7 +125,7 @@ fn pending_exit_is_limit_fill(
                     TradeDirection::Short => raw_exit_price <= price,
                 })
         }
-        PendingExitTrigger::Stop(_) => false,
+        PendingExitTrigger::Inactive | PendingExitTrigger::Stop(_) => false,
     }
 }
 
@@ -194,7 +230,6 @@ impl BrokerState {
             self.contract_value((current_price - entry_fill.entry_price) * qty) - commission;
         let closed_entry_commission = entry_fill.entry_commission;
 
-        self.order_book.exits_mut().clear_for_entry(&entry_id);
         self.record_order_event(
             exit_id.clone(),
             bar_index,
@@ -224,6 +259,7 @@ impl BrokerState {
             bar_index,
             current_price,
         );
+        self.order_book.after_margin_call(&self.trade_ledger);
     }
 
     pub(crate) fn evaluate_margin_call_short(
@@ -266,7 +302,6 @@ impl BrokerState {
             self.contract_value((current_price - entry_fill.entry_price) * signed_qty) - commission;
         let closed_entry_commission = entry_fill.entry_commission;
 
-        self.order_book.exits_mut().clear_for_entry(&entry_id);
         self.record_order_event(
             exit_id.clone(),
             bar_index,
@@ -296,6 +331,7 @@ impl BrokerState {
             bar_index,
             current_price,
         );
+        self.order_book.after_margin_call(&self.trade_ledger);
     }
 
     pub(super) fn fill_pending_exit(
@@ -332,9 +368,26 @@ impl BrokerState {
         }
         let alert_kind = pending_exit_alert_kind(&pending_exit.trigger, raw_exit_price, direction);
         let alert_metadata = pending_exit.metadata.clone();
+        // Limit numerical reconciliation to a fraction of one configured
+        // quantity step. With no grid even a tiny residual is significant.
+        let grid_tolerance = match self.quantity_rules.grid {
+            Some(crate::request::QuantityGrid::LegacyPrecision(scale)) => 1e-8 / f64::from(scale),
+            Some(crate::request::QuantityGrid::Decimal(step)) => 1e-8 * step.value(),
+            None => 0.0,
+        };
         let allocations = if let Some(target_trade_key) = pending_exit.target_trade_key {
             self.trade_ledger
                 .allocate_exit_for_key(target_trade_key, qty)
+        } else if pending_exit.from_entry.is_empty() && qty == self.position_size.abs() {
+            // Consume each lot exactly. Repeatedly subtracting decimal sizes
+            // from the aggregate can otherwise leave a fractional last lot.
+            self.trade_ledger.allocate_all_for_direction(direction)
+        } else if pending_exit.from_entry.is_empty()
+            && self.quantity_rules.grid.is_some()
+            && matches!(pending_exit.quantity, PendingExitQuantity::PerTrade { .. })
+        {
+            self.trade_ledger
+                .allocate_fifo(direction, None, qty, grid_tolerance)
         } else {
             let from_entry_filter = if pending_exit.from_entry.is_empty() {
                 None
@@ -348,9 +401,22 @@ impl BrokerState {
         }
         let exit_commission = self.exit_commission_for_fill(qty, exit_price);
         let exit_id = pending_exit.id;
+        let records = match pending_exit.quantity {
+            PendingExitQuantity::PerTrade {
+                mut sizes, queue, ..
+            } => {
+                self.trade_ledger.order_exit_slices(queue, &mut sizes);
+                if pending_exit.from_entry.is_empty() && qty < self.position_size.abs() {
+                    self.trade_ledger
+                        .record_all_entry_exit(&exit_id, &sizes, qty);
+                }
+                Some(split_exit_records(&allocations, &sizes, grid_tolerance))
+            }
+            _ => None,
+        };
         let closed_entry_commission = {
             let mut closed_entry_commission = 0.0;
-            for allocation in &allocations {
+            for allocation in records.as_deref().unwrap_or(&allocations) {
                 let allocated_exit_commission = exit_commission * (allocation.quantity / qty);
                 let entry_fill = AllocatedEntryFill {
                     extrema: allocation.extrema,

@@ -1095,21 +1095,26 @@ fn strategy_exit_omitted_replaces_reservations_fixture_has_host_stable_shape() {
         r#"{{"schemaVersion":{},"#,
         PUBLIC_RUNTIME_SCHEMA_VERSION
     )));
+    let parsed: serde_json::Value = serde_json::from_str(&output).unwrap();
+    let strategy = &parsed["strategy"];
+    let orders = strategy["orders"].as_array().unwrap();
+    let exits: Vec<_> = orders
+        .iter()
+        .filter(|order| order["direction"] == "strategy.exit")
+        .map(|order| {
+            (
+                order["id"].as_str().unwrap(),
+                order["qty"].as_f64().unwrap(),
+                order["price"].as_f64().unwrap(),
+            )
+        })
+        .collect();
     assert_eq!(
-        strategy_orders_segment(&output)
-            .matches(r#""direction":"strategy.exit""#)
-            .count(),
-        1
+        exits,
+        [("XS", 0.5, 2.0), ("XB", 0.5, 3.0), ("XFULL", 0.5, 3.0)]
     );
-    assert!(output.contains(
-            r#""orders":[{"id":"L","barIndex":1,"time":2,"direction":"strategy.long","qty":2,"price":2},{"id":"XFULL","barIndex":2,"time":3,"direction":"strategy.exit","qty":2,"price":3}]"#
-        ));
-    assert!(output.contains(
-            r#""trades":[{"id":"L","entryBarIndex":1,"exitBarIndex":2,"entryTime":2,"exitTime":3,"entryPrice":2,"exitPrice":3,"qty":2,"profit":2}]"#
-        ));
-    assert!(output.contains(
-            r#""position":[{"barIndex":1,"size":2,"avgPrice":2},{"barIndex":2,"size":0,"avgPrice":null}]"#
-        ));
+    assert_eq!(strategy["trades"].as_array().unwrap().len(), 3);
+    assert_eq!(strategy["position"][3]["size"], 0.5);
     assert!(output.contains(r#""strategy":{"orders":"#));
     assert!(output.contains(r#""trades":["#));
     assert!(output.contains(r#""position":["#));

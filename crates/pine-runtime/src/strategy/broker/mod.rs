@@ -130,27 +130,36 @@ pub struct BrokerState {
 }
 
 impl BrokerState {
-    fn expand_persistent_all_entry_exit_for_new_entry(&mut self, bar_index: usize) {
+    fn expand_persistent_all_entry_exit_for_new_entry(&mut self) {
         let position_size = self.position_size;
         if !position_size.is_finite() || position_size == 0.0 {
             return;
         }
-        let Some(pending_exit) = self.order_book.exits_mut().current_mut() else {
-            return;
-        };
-        if pending_exit.from_entry.is_empty()
-            && pending_exit.quantity == PendingExitQuantity::Full
-            && !pending_exit.multiple_reservation
-            && matches!(
-                pending_exit.trigger,
-                PendingExitTrigger::Stop(_)
-                    | PendingExitTrigger::Limit(_)
-                    | PendingExitTrigger::Bracket { .. }
-                    | PendingExitTrigger::Trailing(_)
-            )
-        {
-            pending_exit.reserved_quantity = position_size.abs();
-            pending_exit.last_update_bar_index = bar_index;
+        // An all-entry exit also covers entries filled after placement.
+        // Refresh its quantities without resetting price eligibility.
+        let mut remaining = position_size.abs();
+        for exit in self.order_book.exits_mut().iter_mut() {
+            if !exit.from_entry.is_empty() || exit.target_trade_key.is_some() {
+                continue;
+            }
+            match &mut exit.quantity {
+                PendingExitQuantity::PerTrade { request, sizes, .. } => {
+                    request.sizes_for_trades(
+                        &self.trade_ledger,
+                        &exit.id,
+                        "",
+                        self.quantity_rules,
+                        sizes,
+                    );
+                    exit.reserved_quantity =
+                        remaining.min(sizes.iter().map(|slice| slice.qty).sum());
+                }
+                PendingExitQuantity::Full => {
+                    exit.reserved_quantity = remaining;
+                }
+                _ => {}
+            }
+            remaining = (remaining - exit.reserved_quantity).max(0.0);
         }
     }
 
@@ -160,6 +169,16 @@ impl BrokerState {
 
     fn can_open_short_entry(&self) -> bool {
         self.position_size <= 0.0 && self.trade_ledger.open_count() < self.pyramiding_limit
+    }
+
+    // The market-close phase runs before market entries on the same tick.
+    // Keep the replacement pending and let the fill-time pyramiding check
+    // reject it if the position remains open.
+    fn has_pending_full_close_all(&self) -> bool {
+        self.order_book.closes().iter().any(|close| {
+            close.kind == pending_closes::PendingCloseKind::CloseAll
+                && close.quantity == PendingCloseQuantity::Full
+        })
     }
 
     fn can_place_long_entry(&self) -> bool {
@@ -198,7 +217,17 @@ impl BrokerState {
     }
 
     pub(crate) fn cancel_pending_order(&mut self, id: &str) {
+        let released: Vec<_> = self
+            .order_book
+            .exits()
+            .iter()
+            .filter(|exit| exit.id == id && exit.reserved_quantity > 0.0)
+            .map(|exit| exit.from_entry.clone())
+            .collect();
         self.order_book.cancel_id(id);
+        for entry in released {
+            self.redistribute_exit_quantity(&entry);
+        }
     }
 
     pub(crate) fn cancel_all_pending_orders(&mut self) {
@@ -285,7 +314,10 @@ impl BrokerState {
         else {
             return;
         };
-        if self.position_size >= 0.0 && !self.can_open_long_entry() {
+        if self.position_size >= 0.0
+            && !self.can_open_long_entry()
+            && !self.has_pending_full_close_all()
+        {
             return;
         }
         let diagnostics = &mut self.diagnostics;
@@ -419,7 +451,10 @@ impl BrokerState {
         else {
             return;
         };
-        if self.position_size <= 0.0 && !self.can_open_short_entry() {
+        if self.position_size <= 0.0
+            && !self.can_open_short_entry()
+            && !self.has_pending_full_close_all()
+        {
             return;
         }
         let diagnostics = &mut self.diagnostics;
@@ -460,6 +495,7 @@ impl BrokerState {
         created_bar_index: usize,
         metadata: StrategyOrderMetadata,
     ) {
+        let limit = self.snap_order_price(limit, false);
         self.place_price_based_strategy_entry(
             pending_entries::PendingEntryDirection::Long,
             pending_entries::PendingEntryKind::Limit { price: limit },
@@ -473,7 +509,9 @@ impl BrokerState {
                 }
                 let diagnostics = &mut this.diagnostics;
                 this.order_book.with_entry_allocator(|entries, allocate| {
-                    entries.place_limit_long_with_metadata(
+                    entries.place_entry_limit_with_metadata(
+                        pending_entries::PendingEntryDirection::Long,
+                        this.position_size == 0.0,
                         id,
                         qty,
                         limit,
@@ -512,6 +550,7 @@ impl BrokerState {
         created_bar_index: usize,
         metadata: StrategyOrderMetadata,
     ) {
+        let limit = self.snap_order_price(limit, true);
         self.place_price_based_strategy_entry(
             pending_entries::PendingEntryDirection::Short,
             pending_entries::PendingEntryKind::Limit { price: limit },
@@ -525,7 +564,9 @@ impl BrokerState {
                 }
                 let diagnostics = &mut this.diagnostics;
                 this.order_book.with_entry_allocator(|entries, allocate| {
-                    entries.place_limit_short_with_metadata(
+                    entries.place_entry_limit_with_metadata(
+                        pending_entries::PendingEntryDirection::Short,
+                        this.position_size == 0.0,
                         id,
                         qty,
                         limit,
@@ -1098,8 +1139,9 @@ impl BrokerState {
         if let Some(key) = pending.target_trade_key {
             return self.trade_ledger.open_quantity_for_key(key) > 0.0;
         }
-        self.close_entries_rule == StrategyCloseEntriesRule::Fifo
-            || self.has_open_position_for_entry(&pending.from_entry)
+        // FIFO allocates a fill across lots. It must not arm a stop attached
+        // to an unfilled entry against an unrelated open position.
+        self.has_open_position_for_entry(&pending.from_entry)
     }
 
     pub(crate) fn reject_entry_relative_exit_for_pending_entry(
@@ -1180,7 +1222,9 @@ impl BrokerState {
             return;
         }
         if !self.pending_exit_has_position(&pending_exit) {
-            if self.position_size == 0.0 && self.has_pending_entry(&pending_exit.from_entry) {
+            if pending_exit.reserved_quantity == 0.0
+                || self.has_pending_entry(&pending_exit.from_entry)
+            {
                 return;
             }
             self.order_book
@@ -1298,6 +1342,11 @@ impl BrokerState {
                 continue;
             }
             if !self.pending_exit_has_position(&pending_exit) {
+                if pending_exit.reserved_quantity == 0.0
+                    || self.has_pending_entry(&pending_exit.from_entry)
+                {
+                    continue;
+                }
                 self.order_book
                     .exits_mut()
                     .clear_for_entry(&pending_exit.from_entry);

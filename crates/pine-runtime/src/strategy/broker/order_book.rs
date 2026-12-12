@@ -30,7 +30,6 @@ impl OrderBook {
         key
     }
 
-    #[cfg(test)]
     pub(super) fn next_order_sequence(&self) -> u64 {
         self.next_order_sequence
     }
@@ -156,6 +155,11 @@ impl OrderBook {
         self.prune_oca_membership();
     }
 
+    pub(super) fn remove_exit_targets(&mut self, id: &str, from_entry: &str) {
+        self.exits.remove_exit_targets(id, from_entry);
+        self.prune_oca_membership();
+    }
+
     pub(super) fn remove_exit_by_identity_and_key(
         &mut self,
         id: &str,
@@ -164,6 +168,25 @@ impl OrderBook {
     ) {
         self.exits
             .remove_by_identity_and_key(id, from_entry, target_trade_key);
+        self.prune_oca_membership();
+    }
+
+    pub(super) fn after_margin_call(&mut self, ledger: &super::ledger::TradeLedger) {
+        // Both the intrabar path and direct tick evaluation must invalidate
+        // pending entries before deciding which exit targets still exist.
+        self.entries.clear_all();
+        let size = ledger.net_position().signed_size.abs();
+        self.exits.reconcile_margin_targets(|id, key| {
+            if let Some(key) = key {
+                return ledger.open_quantity_for_key(key);
+            }
+            if id.is_empty() {
+                return size;
+            }
+            ledger.open_at(0).map_or(0.0, |trade| {
+                ledger.open_quantity_for_entry_direction(trade.direction, id)
+            })
+        });
         self.prune_oca_membership();
     }
 

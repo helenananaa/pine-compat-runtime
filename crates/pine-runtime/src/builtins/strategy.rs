@@ -401,7 +401,10 @@ impl<'a> HistoricalRuntime<'a> {
             self.default_order_qty(equity, close, is_long, limit.is_none() && stop.is_none())?
                 .unwrap_or(f64::NAN)
         };
-        if qty == 0.0 {
+        // A zero opening size can still close an existing opposite position.
+        let position = self.strategy_broker.position_size();
+        let reverses = (is_long && position < 0.0) || (is_short && position > 0.0);
+        if qty == 0.0 && !(explicit_qty.is_some() && reverses) {
             return Ok(PineValue::Void);
         }
         if !qty.is_finite() || !(0.0..=1_000_000_000_000.0).contains(&qty) {
@@ -854,9 +857,10 @@ impl<'a> HistoricalRuntime<'a> {
         } else {
             None
         };
-        let quantity = match (qty, qty_percent) {
-            (Some(qty), Some(_)) => StrategyExitQuantityArg::Fixed(qty),
-            (Some(qty), None) => StrategyExitQuantityArg::Fixed(qty),
+        // A zero fixed exit size falls back to qty_percent, then to all
+        // available units. A nonzero fixed size takes precedence.
+        let quantity = match (qty.filter(|value| *value != 0.0), qty_percent) {
+            (Some(qty), _) => StrategyExitQuantityArg::Fixed(qty),
             (None, Some(qty_percent)) => StrategyExitQuantityArg::Percent(qty_percent),
             (None, None) => StrategyExitQuantityArg::Full,
         };
@@ -871,11 +875,41 @@ impl<'a> HistoricalRuntime<'a> {
             trail_points: self.eval_optional_order_price(trail_points_expr)?,
             trail_offset: self.eval_optional_order_price(trail_offset_expr)?,
         };
+        if matches!(quantity, StrategyExitQuantityArg::Percent(0.0))
+            && self.strategy_broker.has_exit_target(&from_entry)
+        {
+            return Err(RuntimeError {
+                message: format!(
+                    "`strategy.exit` invalid `qty_percent` value (0) on bar {}: expected a positive percentage",
+                    self.bars
+                ),
+            });
+        }
         let written_fixed_exit = stop_expr.is_some()
             || loss_expr.is_some()
             || limit_expr.is_some()
             || profit_expr.is_some();
         let written_trailing_activation = trail_price_expr.is_some() || trail_points_expr.is_some();
+        // An explicit update with no remaining fixed price disables the old
+        // trigger. It still reserves quantity, unlike strategy.cancel().
+        if written_fixed_exit
+            && levels.stop.is_none()
+            && levels.limit.is_none()
+            && levels.profit.is_none()
+            && levels.loss.is_none()
+            && levels.trail_price.is_none()
+            && levels.trail_points.is_none()
+            && levels.trail_offset.is_none()
+        {
+            self.strategy_broker.place_inactive_exit(
+                id,
+                from_entry,
+                quantity.into(),
+                self.bars,
+                metadata,
+            );
+            return Ok(PineValue::Void);
+        }
         if (trail_offset_expr.is_some() && written_trailing_activation && written_fixed_exit)
             || (stop_expr.is_some() && loss_expr.is_some())
             || (limit_expr.is_some() && profit_expr.is_some())
@@ -930,8 +964,7 @@ impl<'a> HistoricalRuntime<'a> {
             && limit.is_some()
             && profit.is_none()
             && loss.is_none()
-            && !has_trailing
-            && matches!(quantity, StrategyExitQuantityArg::Full);
+            && !has_trailing;
         let is_omitted_relative_single = (profit.is_some() != loss.is_some())
             && stop.is_none()
             && limit.is_none()

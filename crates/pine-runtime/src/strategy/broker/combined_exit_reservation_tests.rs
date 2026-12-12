@@ -96,7 +96,11 @@ fn mixed_generic_and_combined_reservations_cover_each_trade_once() {
                             percent,
                         );
                         place_protection(&mut broker, ExitQuantityRequest::Full);
-                        let mut generic = total / 4.0;
+                        let mut generic = if !percent && rule == StrategyCloseEntriesRule::Fifo {
+                            sizes.iter().map(|size| size.min(total / 4.0)).sum::<f64>()
+                        } else {
+                            total / 4.0
+                        };
                         let expected = sizes
                             .iter()
                             .map(|size| {

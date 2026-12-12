@@ -590,6 +590,7 @@ impl HistoricalRuntime<'_> {
             long_blocked_at_path_start: long_blocked,
             short_blocked_at_path_start: short_blocked,
         };
+        let cutoff = self.strategy_broker.next_order_sequence();
         let mut steps = 0_u32;
         loop {
             steps += 1;
@@ -601,7 +602,10 @@ impl HistoricalRuntime<'_> {
                     ),
                 });
             }
-            let Some(outcome) = self.strategy_broker.take_next_gap_event(tick, gap) else {
+            let Some(outcome) = self
+                .strategy_broker
+                .take_gap_event_before(tick, gap, cutoff)
+            else {
                 break;
             };
             if let PathEventOutcome::Filled { fill_price, .. } = outcome {
@@ -684,6 +688,7 @@ impl HistoricalRuntime<'_> {
                 mark,
             );
             self.observe_path_mark(chart_bar_index, chart_time, mark);
+            let mut cutoff = self.strategy_broker.next_order_sequence();
             let mut steps = 0_u32;
             loop {
                 steps += 1;
@@ -695,18 +700,18 @@ impl HistoricalRuntime<'_> {
                         ),
                     });
                 }
-                let Some(outcome) =
-                    self.strategy_broker
-                        .take_next_entry_path_event(EntryPathTick {
-                            bar_index: chart_bar_index,
-                            time: chart_time,
-                            leg,
-                            path_kind: path.kind,
-                            mark,
-                            long_blocked_at_path_start: long_blocked,
-                            short_blocked_at_path_start: short_blocked,
-                        })
-                else {
+                let Some(outcome) = self.strategy_broker.take_path_event_before(
+                    EntryPathTick {
+                        bar_index: chart_bar_index,
+                        time: chart_time,
+                        leg,
+                        path_kind: path.kind,
+                        mark,
+                        long_blocked_at_path_start: long_blocked,
+                        short_blocked_at_path_start: short_blocked,
+                    },
+                    cutoff,
+                ) else {
                     mark = leg.to.price;
                     self.strategy_scheduler.set_host_path_cursor(
                         host.host_bar_index,
@@ -724,6 +729,9 @@ impl HistoricalRuntime<'_> {
                     self.observe_path_mark(chart_bar_index, chart_time, mark);
                     break;
                 };
+                if mark != outcome.mark() {
+                    cutoff = self.strategy_broker.next_order_sequence();
+                }
                 mark = outcome.mark();
                 self.strategy_scheduler.set_host_path_cursor(
                     host.host_bar_index,

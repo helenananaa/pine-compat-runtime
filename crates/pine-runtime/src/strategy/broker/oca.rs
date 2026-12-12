@@ -222,23 +222,4 @@ impl BrokerState {
         }
         reserved
     }
-
-    pub(super) fn has_same_exit_oca_group_peer(
-        &self,
-        released_identity: Option<(&str, &str)>,
-        oca_group: &OcaGroupKey,
-    ) -> bool {
-        self.order_book.exits().iter().any(|pending_exit| {
-            if released_identity
-                .is_some_and(|(id, from)| pending_exit.id == id && pending_exit.from_entry == from)
-            {
-                return false;
-            }
-            self.order_book.oca_group(&OcaMember::Exit {
-                id: pending_exit.id.clone(),
-                from_entry: pending_exit.from_entry.clone(),
-                target_trade_key: pending_exit.target_trade_key,
-            }) == Some(oca_group)
-        })
-    }
 }

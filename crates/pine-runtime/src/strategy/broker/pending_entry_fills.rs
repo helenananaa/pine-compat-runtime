@@ -77,14 +77,28 @@ impl BrokerState {
         Some(self.apply_entry_path_candidate(&winner, tick))
     }
 
+    pub(crate) fn next_order_sequence(&self) -> u64 {
+        self.order_book.next_order_sequence()
+    }
+
     pub(crate) fn take_next_gap_event(
         &mut self,
         tick: EntryPathTick,
         gap: MagnifierHostGap,
     ) -> Option<PathEventOutcome> {
+        self.take_gap_event_before(tick, gap, self.next_order_sequence())
+    }
+
+    pub(crate) fn take_gap_event_before(
+        &mut self,
+        tick: EntryPathTick,
+        gap: MagnifierHostGap,
+        cutoff: u64,
+    ) -> Option<PathEventOutcome> {
         let winner = self
             .collect_gap_candidates(tick.bar_index, gap, self.event_generation)
             .into_iter()
+            .filter(|candidate| candidate.eligible_at_mark(tick.mark, cutoff))
             .find(|candidate| candidate.observed_generation == self.event_generation)?;
         Some(self.apply_entry_path_candidate(&winner, tick))
     }
@@ -93,9 +107,18 @@ impl BrokerState {
         &mut self,
         tick: EntryPathTick,
     ) -> Option<PathEventOutcome> {
+        self.take_path_event_before(tick, self.next_order_sequence())
+    }
+
+    pub(crate) fn take_path_event_before(
+        &mut self,
+        tick: EntryPathTick,
+        cutoff: u64,
+    ) -> Option<PathEventOutcome> {
         let winner = self
-            .collect_path_leg_candidates_for(tick.bar_index, tick.leg, tick.path_kind)
+            .collect_path_leg_candidates_from(tick.bar_index, tick.leg, tick.path_kind, tick.mark)
             .into_iter()
+            .filter(|candidate| candidate.eligible_at_mark(tick.mark, cutoff))
             .find(|candidate| {
                 matches!(
                     candidate.event_kind,
@@ -295,7 +318,6 @@ impl BrokerState {
         self.debug_assert_ledger_aggregates();
         self.bump_event_generation();
         if self.public_fill_event_count() > before {
-            self.order_book.entries_mut().clear_all();
             PathEventOutcome::Filled {
                 mark: candidate.crossing_price,
                 fill_price: mark,
@@ -450,7 +472,7 @@ impl BrokerState {
                 self.order_book
                     .apply_oca_after_fill(filled_key, transaction_qty);
                 self.resolve_deferred_relative_exits_for_entry(&entry_id, bar_index);
-                self.expand_persistent_all_entry_exit_for_new_entry(bar_index);
+                self.expand_persistent_all_entry_exit_for_new_entry();
             } else {
                 self.order_book.exits_mut().clear_for_entry(&entry_id);
             }
@@ -489,7 +511,7 @@ impl BrokerState {
             self.order_book
                 .apply_oca_after_fill(filled_key, transaction_qty);
             self.resolve_deferred_relative_exits_for_entry(&entry_id, bar_index);
-            self.expand_persistent_all_entry_exit_for_new_entry(bar_index);
+            self.expand_persistent_all_entry_exit_for_new_entry();
         } else {
             self.order_book.exits_mut().clear_for_entry(&entry_id);
         }
@@ -767,31 +789,33 @@ impl BrokerState {
         } else {
             EntryPyramidingMode::SameTickPriceException
         };
-        let filled = match pending_entry.direction {
-            PendingEntryDirection::Long => self.entry_long_internal(
-                EntryFill {
-                    id: entry_id.clone(),
-                    bar_index,
-                    time,
-                    price,
-                    apply_slippage,
-                    qty: filled_qty,
-                    metadata: pending_entry.metadata,
-                },
-                pyramiding_mode,
-            ),
-            PendingEntryDirection::Short => self.entry_short_internal(
-                EntryFill {
-                    id: entry_id.clone(),
-                    bar_index,
-                    time,
-                    price,
-                    apply_slippage,
-                    qty: filled_qty,
-                    metadata: pending_entry.metadata,
-                },
-                pyramiding_mode,
-            ),
+        let fill = EntryFill {
+            id: entry_id.clone(),
+            bar_index,
+            time,
+            price,
+            apply_slippage,
+            qty: filled_qty,
+            metadata: pending_entry.metadata,
+        };
+        let filled = if opposite && pending_entry.limit_placed_flat && filled_qty > 0.0 {
+            // A limit submitted while flat contains no reversal quantity.
+            // A different entry can fill first while this order is resting.
+            self.apply_order_netting_with_exit_policy(
+                fill.id,
+                -self.position_size.signum() * filled_qty,
+                bar_index,
+                time,
+                price,
+                fill.metadata,
+                apply_slippage,
+                true,
+            )
+        } else {
+            match pending_entry.direction {
+                PendingEntryDirection::Long => self.entry_long_internal(fill, pyramiding_mode),
+                PendingEntryDirection::Short => self.entry_short_internal(fill, pyramiding_mode),
+            }
         };
         if filled {
             if let Some(group) = oca_group {
@@ -802,7 +826,7 @@ impl BrokerState {
                 .order_book
                 .apply_oca_after_fill(filled_key, transaction_qty);
             self.resolve_deferred_relative_exits_for_entry(&entry_id, bar_index);
-            self.expand_persistent_all_entry_exit_for_new_entry(bar_index);
+            self.expand_persistent_all_entry_exit_for_new_entry();
             effects
         } else {
             self.order_book.exits_mut().clear_for_entry(&entry_id);

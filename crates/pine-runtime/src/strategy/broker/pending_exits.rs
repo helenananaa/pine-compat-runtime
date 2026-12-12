@@ -3,6 +3,8 @@ use super::ledger::TradeDirection;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum PendingExitTrigger {
+    // A price evaluated to na. Keep the reservation without a fill candidate.
+    Inactive,
     Stop(f64),
     Limit(f64),
     Bracket { downside: f64, upside: f64 },
@@ -41,9 +43,20 @@ pub(super) enum DeferredBracketLeg {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct ExitSlice {
+    pub(super) key: u64,
+    pub(super) qty: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(super) enum PendingExitQuantity {
     Full,
     Fixed(f64),
+    PerTrade {
+        request: ExitQuantityRequest,
+        sizes: Vec<ExitSlice>,
+        queue: super::ledger::ExitQueue,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -193,6 +206,7 @@ impl PendingTrailingExit {
 impl PendingExitTrigger {
     pub(super) fn prices_are_finite(&self) -> bool {
         match self {
+            Self::Inactive => true,
             Self::Stop(price) | Self::Limit(price) => price.is_finite(),
             Self::Bracket { downside, upside } => downside.is_finite() && upside.is_finite(),
             Self::Trailing(trailing) => {
@@ -211,14 +225,16 @@ impl PendingExitTrigger {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn single_trigger_side(&self) -> Option<PendingExitSide> {
         match self {
             Self::Stop(_) => Some(PendingExitSide::Stop),
             Self::Limit(_) => Some(PendingExitSide::Limit),
-            Self::Bracket { .. } | Self::Trailing(_) => None,
+            Self::Inactive | Self::Bracket { .. } | Self::Trailing(_) => None,
         }
     }
 
+    #[cfg(test)]
     pub(super) fn reservation_family(&self) -> PendingExitReservationFamily {
         if self.single_trigger_side().is_some() {
             return PendingExitReservationFamily::SingleTrigger;
@@ -227,6 +243,7 @@ impl PendingExitTrigger {
             return PendingExitReservationFamily::Trailing;
         }
         match self {
+            Self::Inactive => PendingExitReservationFamily::SingleTrigger,
             Self::Bracket { .. } => PendingExitReservationFamily::Bracket,
             Self::Stop(_) | Self::Limit(_) | Self::Trailing(_) => {
                 unreachable!("single and trailing triggers returned above")
@@ -234,6 +251,7 @@ impl PendingExitTrigger {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn is_trailing_reservation_candidate(&self) -> bool {
         matches!(self, Self::Trailing(_))
     }
@@ -317,6 +335,7 @@ impl PendingExitTrigger {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PendingExitReservationFamily {
     SingleTrigger,
@@ -337,15 +356,65 @@ pub(super) struct PendingExitTouch {
 }
 
 impl PendingExitQuantity {
-    pub(super) fn is_valid(self) -> bool {
+    // Identical renewals retain the queue of the original submission.
+    pub(super) fn same_request(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::PerTrade {
+                    request: lhs,
+                    sizes: a,
+                    ..
+                },
+                Self::PerTrade {
+                    request: rhs,
+                    sizes: b,
+                    ..
+                },
+            ) => lhs == rhs && a == b,
+            _ => self == other,
+        }
+    }
+
+    pub(super) fn is_valid(&self) -> bool {
         match self {
             Self::Full => true,
-            Self::Fixed(qty) => qty.is_finite() && qty > 0.0,
+            Self::Fixed(qty) => qty.is_finite() && *qty > 0.0,
+            Self::PerTrade { sizes, .. } => sizes.iter().any(|slice| slice.qty > 0.0),
         }
     }
 }
 
 impl ExitQuantityRequest {
+    pub(super) fn sizes_for_trades(
+        self,
+        ledger: &super::ledger::TradeLedger,
+        id: &str,
+        entry: &str,
+        rules: crate::QuantityRules,
+        sizes: &mut Vec<ExitSlice>,
+    ) {
+        sizes.clear();
+        for index in 0..ledger.open_count() {
+            let Some(trade) = ledger.open_at(index) else {
+                continue;
+            };
+            if (entry.is_empty() && trade.filled_all_entry_exits.iter().any(|done| done == id))
+                || (!entry.is_empty() && trade.id != entry)
+            {
+                continue;
+            }
+            let qty = match self {
+                Self::Fixed(qty) => qty,
+                Self::Percent(percent) => trade.quantity * percent / 100.0,
+                Self::Full => trade.quantity,
+            };
+            sizes.push(ExitSlice {
+                key: trade.key,
+                qty: rules.reduction(qty, trade.quantity),
+            });
+        }
+    }
+
     pub(super) fn has_invalid_fixed_quantity(self) -> bool {
         matches!(self, Self::Fixed(qty) if !PendingExitQuantity::Fixed(qty).is_valid())
     }
@@ -438,6 +507,10 @@ impl PendingExitBook {
     }
 
     #[allow(dead_code)]
+    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = &mut PendingExit> {
+        self.exits.iter_mut()
+    }
+
     pub(super) fn iter(&self) -> impl Iterator<Item = &PendingExit> {
         self.exits.iter()
     }
@@ -534,28 +607,36 @@ impl PendingExitBook {
             .collect()
     }
 
-    pub(super) fn other_exits_are_supported_reservations(
-        &self,
-        from_entry: &str,
-        released_identity: Option<(&str, &str)>,
-    ) -> bool {
-        self.exits
-            .iter()
-            .filter(|pending_exit| pending_exit.from_entry == from_entry)
-            .filter(|pending_exit| {
-                released_identity.is_none_or(|(id, from_entry)| {
-                    pending_exit.id != id || pending_exit.from_entry != from_entry
-                })
-            })
-            .all(|pending_exit| {
-                pending_exit.multiple_reservation
-                    && matches!(
-                        pending_exit.trigger.reservation_family(),
-                        PendingExitReservationFamily::SingleTrigger
-                            | PendingExitReservationFamily::Bracket
-                            | PendingExitReservationFamily::Trailing
-                    )
-            })
+    // Preserve placement priority and the original requested quantity.
+    // A cancellation or size reduction makes room for earlier capped orders.
+    pub(super) fn distribute_available(
+        &mut self,
+        entry: &str,
+        size: f64,
+        rules: crate::QuantityRules,
+    ) {
+        let mut available = size - self.total_reserved_for_entry(entry, None);
+        for exit in &mut self.exits {
+            if available <= 0.0 {
+                break;
+            }
+            if exit.from_entry != entry || exit.target_trade_key.is_some() {
+                continue;
+            }
+            let current = exit.reserved_quantity;
+            let next = match exit.quantity {
+                PendingExitQuantity::Full => current + available,
+                PendingExitQuantity::Fixed(qty) => rules.reduction(qty, current + available),
+                PendingExitQuantity::PerTrade { ref sizes, .. } => rules.reduction(
+                    sizes.iter().map(|slice| slice.qty).sum(),
+                    current + available,
+                ),
+            };
+            if next > current {
+                exit.reserved_quantity = next;
+                available -= next - current;
+            }
+        }
     }
 
     #[allow(dead_code)]
@@ -640,11 +721,6 @@ impl PendingExitBook {
         self.deferred_relative_exits.push(pending_exit);
     }
 
-    pub(super) fn clear_all_entry_deferred_relative(&mut self) {
-        self.deferred_relative_exits
-            .retain(|pending_exit| !pending_exit.from_entry.is_empty());
-    }
-
     pub(super) fn take_deferred_relative_for_entry(
         &mut self,
         entry_id: &str,
@@ -679,9 +755,33 @@ impl PendingExitBook {
             .retain(|pending_exit| pending_exit.id != id);
     }
 
+    pub(super) fn remove_exit_targets(&mut self, id: &str, from_entry: &str) {
+        let keep =
+            |name: &str, entry: &str| name != id || (!from_entry.is_empty() && entry != from_entry);
+        self.exits.retain(|exit| keep(&exit.id, &exit.from_entry));
+        self.deferred_relative_exits
+            .retain(|exit| keep(&exit.id, &exit.from_entry));
+    }
+
     pub(super) fn clear_all(&mut self) {
         self.exits.clear();
         self.deferred_relative_exits.clear();
+    }
+
+    // A forced reduction can span multiple trades or only part of one.
+    // Keep the trigger and trailing state, but never reserve more than the
+    // surviving target. A deferred exit has no reservation until activation.
+    pub(super) fn reconcile_margin_targets(
+        &mut self,
+        available: impl Fn(&str, Option<u64>) -> f64,
+    ) {
+        self.exits.retain_mut(|exit| {
+            let size = available(&exit.from_entry, exit.target_trade_key);
+            exit.reserved_quantity = exit.reserved_quantity.min(size);
+            size > 0.0
+        });
+        self.deferred_relative_exits
+            .retain(|exit| available(&exit.from_entry, None) > 0.0);
     }
 
     pub(super) fn retain_for_pending_entries(

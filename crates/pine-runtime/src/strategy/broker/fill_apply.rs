@@ -89,6 +89,7 @@ impl BrokerState {
         let alert_id = fill.id.clone();
         let alert_metadata = fill.metadata.clone();
         let open_trade = OpenTrade {
+            filled_all_entry_exits: Vec::new(),
             extrema: Default::default(),
             key: 0,
             id: fill.id.clone(),
@@ -190,7 +191,7 @@ impl BrokerState {
         clippy::too_many_arguments,
         reason = "fill accounting and pending-entry exit policy"
     )]
-    fn apply_order_netting_with_exit_policy(
+    pub(super) fn apply_order_netting_with_exit_policy(
         &mut self,
         id: String,
         signed_quantity: f64,
@@ -419,6 +420,7 @@ impl BrokerState {
         let min_equity_before_entry = self.min_equity_before_open_trade;
         let max_equity_before_entry = self.max_equity_before_open_trade;
         let open_trade = OpenTrade {
+            filled_all_entry_exits: Vec::new(),
             extrema: Default::default(),
             key: 0,
             id: fill.id,

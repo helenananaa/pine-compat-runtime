@@ -180,7 +180,7 @@ if bar_index == 0
 if bar_index == 1
     strategy.entry("same", strategy.{direction}, qty=0.75)
 if bar_index == 2
-    strategy.entry("zero", strategy.{opposite}, qty=0)
+    strategy.entry("zero", strategy.{direction}, qty=0)
 if bar_index == 3
     strategy.entry("R", strategy.{opposite}, qty=0.75{order_args}, comment="rounded reversal", alert_message="reversal filled")
 plot(strategy.position_size)
@@ -2318,21 +2318,19 @@ fn strategy_order_oca_cancel_cancels_peer_and_keeps_unrelated_group() {
 }
 
 #[test]
-fn strategy_exit_oca_reduce_lets_stop_cover_grouped_limit() {
+fn strategy_exit_oca_reduce_reduces_the_remaining_stop_after_grouped_limit() {
     let strategy = run_named_strategy_fixture(
         "strategy_exit_oca_reduce.pine",
         include_str!("../../../../tests/fixtures/runtime/strategy_exit_oca_reduce.pine"),
     );
     assert_eq!(
         strategy.position.last().map(|snapshot| snapshot.size),
-        Some(0.0)
+        Some(1.0)
     );
-    assert_eq!(strategy.orders.len(), 3);
+    assert_eq!(strategy.orders.len(), 2);
     assert_eq!(strategy.orders[1].id, "TP");
     assert_eq!(strategy.orders[1].qty, 1.0);
-    assert_eq!(strategy.orders[2].id, "SL");
-    assert_eq!(strategy.orders[2].qty, 1.0);
-    assert_eq!(strategy.trades.len(), 2);
+    assert_eq!(strategy.trades.len(), 1);
 }
 
 #[test]
@@ -11605,7 +11603,7 @@ if bar_index == 0
     strategy.entry("L", strategy.long, qty=2)
     strategy.exit("KEEP", "L", limit=120)
 if bar_index == 1
-    strategy.exit("BAD", "L", stop=95, qty=0)
+    strategy.exit("BAD", "L", stop=95, qty=-1)
 "#,
     );
     let analysis = analyze_source(&source);
@@ -11646,7 +11644,7 @@ if bar_index == 0
     strategy.entry("L", strategy.long, qty=2)
     strategy.exit("KEEP", "L", limit=120)
 if bar_index == 1
-    strategy.exit("BAD", "L", stop=95, qty_percent=0)
+    strategy.exit("BAD", "L", stop=95, qty_percent=-1)
 "#,
     );
     let analysis = analyze_source(&source);
@@ -15341,12 +15339,10 @@ fn strategy_fill_path_exit_oca_reduce_updates_peer_once() {
         include_str!("../../../../tests/fixtures/runtime/strategy_fill_path_exit_oca_reduce.pine"),
         &[bar(10.0), bar_ohlc(10.0, 11.0, 8.0, 9.0), bar(9.0)],
     );
-    assert_eq!(fill_path_order_ids(&strategy), vec!["EN", "TP", "SL"]);
+    assert_eq!(fill_path_order_ids(&strategy), vec!["EN", "TP"]);
     assert_eq!(strategy.orders[1].price, 10.8);
     assert_eq!(strategy.orders[1].qty, 1.0);
-    assert_eq!(strategy.orders[2].price, 8.2);
-    assert_eq!(strategy.orders[2].qty, 1.0);
-    assert_eq!(strategy.position.last().unwrap().size, 0.0);
+    assert_eq!(strategy.position.last().unwrap().size, 1.0);
 }
 
 #[test]

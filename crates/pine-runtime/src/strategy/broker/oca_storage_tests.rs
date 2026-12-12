@@ -219,7 +219,7 @@ fn production_oca_reduce_does_not_reduce_peers_on_margin_reject() {
 }
 
 #[test]
-fn production_exit_oca_reduce_lets_full_stop_cover_partial_limit_peer() {
+fn production_exit_oca_reduce_reserves_only_remainder_for_full_stop() {
     let mut broker = BrokerState::new(100_000.0);
     assert!(broker.entry_long("L".to_owned(), 0, 10, 100.0, 2.0));
     broker.set_next_exit_oca_name(Some("g".to_owned()));
@@ -239,15 +239,15 @@ fn production_exit_oca_reduce_lets_full_stop_cover_partial_limit_peer() {
             .exits()
             .find_by_identity("SL", "L")
             .map(|pending| pending.reserved_quantity),
-        Some(2.0)
+        Some(1.0)
     );
     broker.evaluate_pending_exits(2, 20, 100.0, 89.0);
-    assert_eq!(broker.position_size, 0.0);
+    assert_eq!(broker.position_size, 1.0);
     assert_eq!(
         broker.orders.last().map(|order| order.id.as_str()),
         Some("SL")
     );
-    assert_eq!(broker.orders.last().map(|order| order.qty), Some(2.0));
+    assert_eq!(broker.orders.last().map(|order| order.qty), Some(1.0));
     assert!(
         broker
             .order_book
@@ -285,21 +285,22 @@ fn production_exit_without_oca_name_keeps_exclusive_reservation() {
 }
 
 #[test]
-fn production_exit_oca_reduce_updates_bracket_and_qty_peers() {
+fn production_exit_oca_reduce_keeps_full_bracket_ahead_of_qty_peer() {
     let mut broker = BrokerState::new(100_000.0);
     assert!(broker.entry_long("L".to_owned(), 0, 10, 100.0, 2.0));
     broker.set_next_exit_oca_name(Some("g".to_owned()));
     broker.place_exit_bracket("BR".to_owned(), "L".to_owned(), 80.0, 120.0, 1);
     broker.place_exit_stop_qty("X".to_owned(), "L".to_owned(), 90.0, 1.0, 1);
     broker.evaluate_pending_exits(2, 20, 100.0, 89.0);
-    assert_eq!(broker.position_size, 1.0);
+    assert_eq!(broker.position_size, 2.0);
+    assert!(broker.trades.is_empty());
     assert_eq!(
         broker
             .order_book
             .exits()
             .find_by_identity("BR", "L")
             .map(|pending| pending.reserved_quantity),
-        Some(1.0)
+        Some(2.0)
     );
     broker.assert_ledger_aggregates();
 }
@@ -321,7 +322,8 @@ fn production_exit_oca_reduce_percent_and_replacement() {
         Some(0.5)
     );
     broker.evaluate_pending_exits(2, 20, 100.0, 89.0);
-    assert_eq!(broker.position_size, 0.0);
+    assert_eq!(broker.position_size, 0.5);
+    assert_eq!(broker.trades[0].qty, 1.5);
     assert!(
         broker
             .order_book
@@ -350,7 +352,8 @@ fn production_exit_oca_reduce_trailing_peer_after_stop_fill() {
     );
     broker.place_exit_stop("SL".to_owned(), "L".to_owned(), 90.0, 1);
     broker.evaluate_pending_exits(2, 20, 100.0, 89.0);
-    assert_eq!(broker.position_size, 0.0);
+    assert_eq!(broker.position_size, 1.0);
+    assert_eq!(broker.trades[0].qty, 1.0);
     assert!(
         broker
             .order_book

@@ -1,5 +1,8 @@
 # `strategy.exit` 的 `na` 价位审计（2026-12-11）
 
+**2026-12-12 更新**　本文记录当时的结果。关于全部价位为 `na` 时保留旧触发价的推断
+已由 [TradingView 原生对照](EXIT_NATIVE_20261212.md) 修正。单个空价位仍不影响另一条有效腿。
+
 这是 [10-29 修复报告](STRATEGY_COMPAT_FIXES_20261029.md) 里排在下一轮的结果正确性审计：
 复测中有 **174 份**完成源码带 `E_STRATEGY_EXIT_PRICE`，**61 份**带
 `E_STRATEGY_EXIT_TICKS`。

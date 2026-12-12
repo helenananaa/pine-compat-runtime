@@ -33,6 +33,7 @@ pub(super) struct PendingEntry {
     pub(super) direction: PendingEntryDirection,
     pub(super) kind: PendingEntryKind,
     pub(super) quantity: f64,
+    pub(super) limit_placed_flat: bool,
     pub(super) same_bar_percent_of_equity: Option<f64>,
     pub(super) created_bar_index: usize,
     pub(super) metadata: StrategyOrderMetadata,
@@ -136,6 +137,20 @@ impl PendingEntryBook {
         key: super::types::InternalOrderKey,
     ) -> Option<&mut PendingEntry> {
         self.entries.iter_mut().find(|pending| pending.key == key)
+    }
+
+    pub(super) fn pending_entry_target(&self, id: &str) -> Option<(PendingEntryDirection, f64)> {
+        if !id.is_empty() {
+            return self
+                .find_by_id(id)
+                .map(|entry| (entry.direction, entry.quantity));
+        }
+        let mut pending = self.entries.iter().filter(|entry| entry.enforce_pyramiding);
+        let first = pending.next()?;
+        let size = pending.try_fold(first.quantity, |size, entry| {
+            (first.direction == entry.direction).then_some(size + entry.quantity)
+        })?;
+        Some((first.direction, size))
     }
 
     pub(super) fn quantity_for_id(&self, id: &str) -> Option<f64> {
@@ -625,8 +640,10 @@ impl PendingEntryBook {
         );
     }
 
-    pub(super) fn place_limit_long_with_metadata(
+    pub(super) fn place_entry_limit_with_metadata(
         &mut self,
+        direction: PendingEntryDirection,
+        placed_flat: bool,
         id: String,
         quantity: f64,
         price: f64,
@@ -642,48 +659,17 @@ impl PendingEntryBook {
             });
             return;
         }
-        self.place_long(
+        self.place_sized(
             LongEntryPlacement {
                 id,
-                direction: PendingEntryDirection::Long,
+                direction,
                 kind: PendingEntryKind::Limit { price },
                 quantity,
                 created_bar_index,
                 metadata,
                 origin: StrategyCommandOrigin::Entry,
             },
-            diagnostics,
-            allocate,
-        );
-    }
-
-    pub(super) fn place_limit_short_with_metadata(
-        &mut self,
-        id: String,
-        quantity: f64,
-        price: f64,
-        created_bar_index: usize,
-        metadata: StrategyOrderMetadata,
-        diagnostics: &mut Vec<RuntimeDiagnostic>,
-        allocate: &mut dyn FnMut() -> InternalOrderKey,
-    ) {
-        if !price.is_finite() || price <= 0.0 {
-            diagnostics.push(RuntimeDiagnostic {
-                code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.entry` limit price must be positive".to_owned(),
-            });
-            return;
-        }
-        self.place_long(
-            LongEntryPlacement {
-                id,
-                direction: PendingEntryDirection::Short,
-                kind: PendingEntryKind::Limit { price },
-                quantity,
-                created_bar_index,
-                metadata,
-                origin: StrategyCommandOrigin::Entry,
-            },
+            placed_flat,
             diagnostics,
             allocate,
         );
@@ -1031,6 +1017,16 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
+        self.place_sized(placement, false, diagnostics, allocate);
+    }
+
+    fn place_sized(
+        &mut self,
+        placement: LongEntryPlacement,
+        limit_placed_flat: bool,
+        diagnostics: &mut Vec<RuntimeDiagnostic>,
+        allocate: &mut dyn FnMut() -> InternalOrderKey,
+    ) {
         if !placement.quantity.is_finite()
             || placement.quantity < 0.0
             || (placement.quantity == 0.0 && placement.origin != StrategyCommandOrigin::Entry)
@@ -1062,6 +1058,7 @@ impl PendingEntryBook {
             direction: placement.direction,
             kind: placement.kind,
             quantity: placement.quantity,
+            limit_placed_flat,
             same_bar_percent_of_equity: None,
             created_bar_index: placement.created_bar_index,
             metadata: placement.metadata,

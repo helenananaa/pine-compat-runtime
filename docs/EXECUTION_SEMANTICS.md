@@ -273,7 +273,7 @@ limit, or above the configured verified limit threshold. Long stop entries
 fill at the stop price when the path visits a price at or above the stop.
 Short stop entries fill at the stop price when the path visits a price at or
 below the stop.
-For stop-limit orders, activation rounds up to the chart tick for buys and
+For stop and stop-limit entries and orders, activation rounds up to the chart tick for buys and
 down for sells. Equity sizing uses that same threshold. A stop-limit fill
 at a gap open also rounds to the chart grid.
 If the first observed price satisfies both the stop and the verified limit,
@@ -295,6 +295,13 @@ corresponding IDs, comments and execution prices. Submission order still
 determines the remaining net position. An existing short from a separate
 observation keeps its original direction, even on the same chart bar.
 See the [native comparison](NATIVE_MARKET_TREND_20261212.md).
+
+When a reversal and a return to the same entry ID execute together, a
+replacement trade does not inherit the old trade's pending exits. A full
+named stop on the front trade already crossed at the opening mark can
+still net against the batch after market entries fill. An opening fill
+recalculation can also reverse at that opening mark. The verified cases
+are listed in the [high-delta replay](NATIVE_HIGH_DELTA_20261212.md).
 
 Pending entries emit no public order while pending. Explicit `qty` overrides
 the declaration default. Quantity validation is independent of price levels.
@@ -837,10 +844,12 @@ optional `qty_percent` on those same supported trigger shapes. Stage 4 accepts
 `qty` and `qty_percent` together on those same supported trigger shapes, with
 fixed `qty` determining the reserved or filled quantity. Quantity forms evaluate
 once at placement time, must be finite and positive, and store an absolute
-requested close quantity on the single pending exit. When only `qty_percent` is
-used, it resolves against the current open position size as
-`position_size * qty_percent / 100.0`, and values above 100 are allowed because
-fills clamp to the current position size. Omitted `qty` and omitted
+requested close quantity on the single pending exit. With one open trade
+and a matching explicit `from_entry`, `qty_percent` uses that trade's
+original entry quantity even after a partial reduction. A filled exit ID
+cannot be rearmed for that trade by repeating the call or changing its
+quantity. A new trade with the same entry ID gets its own exit history.
+Reservations and fills clamp to the remaining quantity. Omitted `qty` and omitted
 `qty_percent` keep the previous full-position behavior.
 
 Relative distances use the host's `syminfo.mintick`. The trailing offset

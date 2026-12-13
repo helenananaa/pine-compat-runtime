@@ -1157,8 +1157,15 @@ x = close + open
 
 `x` receives a new current value on every bar where the declaration executes.
 The value can be committed into its series history after the bar execution.
-Normal and tuple declarations inside `if` blocks are scoped to the branch. If
-the branch is skipped, branch-local series slots commit `na` for that bar.
+Normal and tuple declarations inside `if` blocks are scoped to the branch.
+In v5 and v6, numeric history sources local to an `if` or `else` arm keep
+their last sample on skipped bars. Offsets still count chart bars. A value
+explicitly set to `na` replaces the previous sample. An identical calculation
+in another arm or the outer scope has its own history. A reference to a
+variable declared outside the arm reads the declaring scope's history.
+Directly indexed numeric strategy statistics are sampled on each strategy
+pass before immediate closes settle, even if the read is conditional.
+See the [intermittent history comparisons](NATIVE_PIVOT_IF_HISTORY_20261213.md).
 
 When an `if` is used as a declaration value, both branches must end with a
 value-producing expression. Void side-effect calls such as `alert()` are not
@@ -1174,6 +1181,12 @@ This path admits numeric arithmetic and ATR, EMA, SMA and RMA calls with
 supported inputs. It does not execute skipped blocks, user functions or
 collection operations. See the [p21 comparison](NATIVE_STOP_HISTORY_20261213.md).
 Earlier versions keep strict operand evaluation.
+
+In v5 and v6 a top-level ternary can also keep a supported numeric history
+source current while its result is skipped. For example, on a bar where
+`g` is true, `g ? (close + 1)[1] : na` uses the previous chart close
+even if `g` was false then. An `if` expression with separate local arms
+uses the branch history described above.
 
 `for i = start to end` loops over an inclusive integer range. The runtime
 increments when `start <= end` and decrements when `start > end`. An explicit

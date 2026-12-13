@@ -46,6 +46,10 @@ pub(super) enum CombinedExitTarget {
 }
 
 impl BrokerState {
+    pub(crate) fn supports_per_entry_ticks(&self) -> bool {
+        self.pyramiding_limit > 1 && self.current_exit_oca_name().is_none()
+    }
+
     pub(crate) fn has_pending_generic_order(&self, entry: &str) -> bool {
         self.order_book
             .entries()
@@ -73,6 +77,23 @@ impl BrokerState {
         }
         let all = from_entry.is_empty();
         let order = !all && self.has_pending_generic_order(&from_entry);
+        let per_entry = !all
+            && !order
+            && self.supports_per_entry_ticks()
+            && quantity != ExitQuantityRequest::Full
+            && spec.limit.is_none()
+            && spec.stop.is_none()
+            && spec.trail_offset.is_none()
+            && (spec.profit.is_some() != spec.loss.is_some());
+        if per_entry {
+            if !self.has_exit_target(&from_entry) {
+                return;
+            }
+            self.order_book
+                .remove_exit_by_identity_and_key(&id, &from_entry, None);
+        } else if self.order_book.exits().has_per_entry_exit(&id, &from_entry) {
+            self.order_book.remove_exit_targets(&id, &from_entry);
+        }
         let targets = (0..self.trade_ledger.open_count())
             .filter_map(|i| self.trade_ledger.open_at(i))
             .filter(|trade| all || trade.id == from_entry)
@@ -81,6 +102,7 @@ impl BrokerState {
         // An order can add another lot under an already open ID. Arm both
         // the current lots and the as-yet unpriced fill of that order.
         let defer = all
+            || per_entry
             || order
             || (targets.is_empty()
                 && self
@@ -89,7 +111,7 @@ impl BrokerState {
                     .quantity_for_id(&from_entry)
                     .is_some());
         for key in targets {
-            let target = if order {
+            let target = if order || per_entry {
                 CombinedExitTarget::OrderLot(key)
             } else {
                 CombinedExitTarget::Trade(key)
@@ -109,7 +131,11 @@ impl BrokerState {
                 .replace_or_append_deferred_relative(DeferredRelativeExit {
                     id,
                     from_entry,
-                    trigger: DeferredRelativeExitTrigger::Combined(spec),
+                    trigger: if per_entry {
+                        DeferredRelativeExitTrigger::PerEntry(spec)
+                    } else {
+                        DeferredRelativeExitTrigger::Combined(spec)
+                    },
                     quantity,
                     last_update_bar_index: bar_index,
                     metadata,

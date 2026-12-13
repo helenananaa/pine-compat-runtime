@@ -244,7 +244,12 @@ impl BrokerState {
         };
         let exit_id = pending_exit.id.clone();
         let exit_from = pending_exit.from_entry.clone();
-        if inactive {
+        if inactive
+            || self
+                .order_book
+                .exits()
+                .has_per_entry_exit(&exit_id, &exit_from)
+        {
             // Relative exits may still be waiting for the entry price, or
             // already be expanded into one trigger per open trade.
             self.order_book.remove_exit_targets(&exit_id, &exit_from);

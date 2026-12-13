@@ -37,6 +37,23 @@ impl BrokerState {
                 metadata,
             } = deferred_exit;
             match trigger {
+                DeferredRelativeExitTrigger::PerEntry(spec) => {
+                    // Only bind the new lot. Older lots may already have
+                    // consumed this exit while their FIFO trades remain open.
+                    if let Some(key) = order_key.or_else(|| {
+                        self.last_open_trade_key_and_price_for_entry(entry_id)
+                            .map(|(key, _)| key)
+                    }) {
+                        self.place_combined_exit_for_trade(
+                            id,
+                            super::combined_exits::CombinedExitTarget::OrderLot(key),
+                            spec,
+                            quantity,
+                            last_update_bar_index,
+                            metadata,
+                        );
+                    }
+                }
                 DeferredRelativeExitTrigger::Combined(spec) => {
                     if let Some(key) = order_key {
                         self.place_combined_exit_for_trade(

@@ -989,11 +989,18 @@ impl<'a> HistoricalRuntime<'a> {
             && profit.is_none()
             && loss.is_none()
             && !has_trailing;
-        // Partial relative exits without a named entry reserve a share of
-        // each matching trade, including trades that fill after this call.
-        if from_entry.is_empty()
-            && !matches!(quantity, StrategyExitQuantityArg::Full)
-            && (profit.is_some() || loss.is_some() || is_trailing_only)
+        // A partial tick target on a pyramided entry uses each fill price,
+        // even when FIFO assigns the reduction to another public trade.
+        let named_ticks = !from_entry.is_empty()
+            && self.strategy_broker.supports_per_entry_ticks()
+            && (profit.is_some() != loss.is_some())
+            && stop.is_none()
+            && limit.is_none()
+            && !has_trailing;
+        if !matches!(quantity, StrategyExitQuantityArg::Full)
+            && (named_ticks
+                || (from_entry.is_empty()
+                    && (profit.is_some() || loss.is_some() || is_trailing_only)))
         {
             return self.eval_combined_exit(
                 StrategyExitLevels {

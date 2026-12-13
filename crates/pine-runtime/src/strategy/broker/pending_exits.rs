@@ -15,6 +15,8 @@ pub(super) enum PendingExitTrigger {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum DeferredRelativeExitTrigger {
     Combined(super::combined_exits::CombinedExitSpec),
+    // A named partial tick exit remains armed for later matching fills.
+    PerEntry(super::combined_exits::CombinedExitSpec),
     ProfitTicks {
         ticks: f64,
         mintick: f64,
@@ -458,6 +460,11 @@ impl PendingExit {
     // Keep a cancellable price instruction for later entries in this
     // position. It owns no quantity until the next matching entry fills.
     pub(super) fn park_for_later_entries(&mut self) -> bool {
+        // Keyed triggers expire with their lot. Their price instruction
+        // (if persistent) lives in the deferred book.
+        if self.target_trade_key.is_some() {
+            return false;
+        }
         if !matches!(
             self.trigger,
             PendingExitTrigger::Limit(_)
@@ -746,6 +753,14 @@ impl PendingExitBook {
         self.deferred_relative_exits.push(pending_exit);
     }
 
+    pub(super) fn has_per_entry_exit(&self, id: &str, entry: &str) -> bool {
+        self.deferred_relative_exits.iter().any(|exit| {
+            exit.id == id
+                && exit.from_entry == entry
+                && matches!(exit.trigger, DeferredRelativeExitTrigger::PerEntry(_))
+        })
+    }
+
     pub(super) fn take_deferred_relative_for_entry(
         &mut self,
         entry_id: &str,
@@ -754,6 +769,12 @@ impl PendingExitBook {
         let mut retained = Vec::new();
         for pending_exit in self.deferred_relative_exits.drain(..) {
             if pending_exit.from_entry == entry_id {
+                if matches!(
+                    pending_exit.trigger,
+                    DeferredRelativeExitTrigger::PerEntry(_)
+                ) {
+                    retained.push(pending_exit.clone());
+                }
                 matching.push(pending_exit);
             } else {
                 retained.push(pending_exit);

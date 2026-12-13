@@ -5358,6 +5358,105 @@ plot(strategy.closedtrades)
 }
 
 #[test]
+fn partial_tick_exits_bind_each_fill_price_before_fifo_allocation() {
+    for (version, rule, side, leg, quantity) in [
+        (5, "FIFO", "long", "profit", "qty=0.25"),
+        (6, "FIFO", "long", "profit", "qty_percent=25"),
+        (5, "ANY", "long", "profit", "qty=0.25"),
+        (5, "FIFO", "short", "loss", "qty=0.25"),
+    ] {
+        let source = SourceFile::new(
+            "lot-prices.pine",
+            format!(
+                r#"//@version={version}
+strategy("lot prices", pyramiding=4, close_entries_rule="{rule}", initial_capital=1000000)
+if bar_index == 0 or bar_index == 3 or bar_index == 4
+    strategy.entry("L", strategy.{side}, qty=1)
+if bar_index == 1
+    strategy.exit("X", "L", {leg}=199.95, {quantity})
+"#
+            ),
+        );
+        let analysis = analyze_source(&source);
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        let program = analysis.hir.unwrap();
+        let bars = [
+            bar(100.),
+            bar(100.),
+            bar_ohlc(100., 103., 99., 101.),
+            bar(90.),
+            bar_ohlc(80., 83., 79., 81.),
+            bar_ohlc(70., 73., 69., 71.),
+            bar(110.),
+        ];
+        let result = run_historical(&program, &bars).unwrap();
+        let strategy = result.strategy.unwrap();
+        assert!(strategy.diagnostics.is_empty());
+        assert_eq!(strategy.trades.len(), 3);
+        for (i, trade) in strategy.trades.iter().enumerate() {
+            let price = [100., 80., 70.][i];
+            assert_eq!(trade.exit_price, price + 2.);
+            assert_eq!(trade.entry_price, if rule == "FIFO" { 100. } else { price });
+            assert_eq!(trade.exit_bar_index, [2, 4, 5][i]);
+            assert_eq!(trade.qty.abs(), 0.25);
+        }
+    }
+}
+
+#[test]
+fn cancelled_or_repriced_tick_exits_do_not_rearm_the_old_price() {
+    for (action, prices) in [
+        ("strategy.cancel(\"X\")", vec![102.]),
+        (
+            "strategy.exit(\"X\", \"L\", limit=105, qty=0.25)",
+            vec![102., 105.],
+        ),
+    ] {
+        let source = SourceFile::new(
+            "replace-target.pine",
+            format!(
+                r#"//@version=5
+strategy("replace target", pyramiding=3)
+if bar_index == 0 or bar_index == 3
+    strategy.entry("L", strategy.long, qty=1)
+if bar_index == 1
+    strategy.exit("X", "L", profit=200, qty=0.25)
+if bar_index == 2
+    {action}
+"#
+            ),
+        );
+        let analysis = analyze_source(&source);
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        let result = run_historical(
+            &analysis.hir.unwrap(),
+            &[
+                bar(100.),
+                bar(100.),
+                bar_ohlc(100., 103., 99., 101.),
+                bar(90.),
+                bar_ohlc(80., 83., 79., 81.),
+                bar_ohlc(90., 106., 89., 100.),
+            ],
+        )
+        .unwrap();
+        let trades = result.strategy.unwrap().trades;
+        assert_eq!(
+            trades.iter().map(|t| t.exit_price).collect::<Vec<_>>(),
+            prices
+        );
+    }
+}
+
+#[test]
 fn strategy_exit_pyramiding_profit_ticks_use_matching_entry_price() {
     let source = SourceFile::new(
         "strategy.pine",

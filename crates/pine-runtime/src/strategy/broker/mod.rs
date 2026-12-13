@@ -244,7 +244,18 @@ impl BrokerState {
                 let Some(qty) = self.clamp_strategy_entry_qty(direction, qty) else {
                     return;
                 };
+                let reversal = matches!(kind, pending_entries::PendingEntryKind::Stop { price } if price.is_finite())
+                    && qty > 0.0
+                    && qty.is_finite()
+                    && match direction {
+                        pending_entries::PendingEntryDirection::Long => self.position_size < 0.0,
+                        pending_entries::PendingEntryDirection::Short => self.position_size > 0.0,
+                    };
+                let cover = reversal.then(|| (id.clone(), self.position_size.abs()));
                 place_requested(self, id, qty, created_bar_index, metadata);
+                if let Some((id, size)) = cover {
+                    self.order_book.entries_mut().set_stop_cover(&id, size);
+                }
             }
         }
     }

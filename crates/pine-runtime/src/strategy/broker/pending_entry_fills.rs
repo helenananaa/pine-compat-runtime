@@ -225,12 +225,37 @@ impl BrokerState {
                     };
                 }
                 let before = self.public_fill_event_count();
+                // When both stops trigger on one observation, a winning
+                // entry must not cancel the already-triggered exit.
+                let stop = if pending.stop_cover > 0.0 {
+                    self.triggered_reversal_stop(
+                        &pending,
+                        None,
+                        tick.bar_index,
+                        candidate.fill_price_or_mark,
+                    )
+                } else {
+                    None
+                };
                 let _ = self.fill_pending_generic_or_entry(
                     pending,
                     tick.bar_index,
                     tick.time,
                     candidate.fill_price_or_mark,
                 );
+                if let Some(stop) = stop
+                    && self.trade_ledger.open_by_key(stop.trade_key).is_none()
+                {
+                    self.apply_generic_market_order_netting(
+                        stop.id,
+                        stop.qty,
+                        tick.bar_index,
+                        tick.time,
+                        candidate.fill_price_or_mark,
+                        stop.metadata,
+                        true,
+                    );
+                }
                 self.bump_event_generation();
                 if self.public_fill_event_count() > before {
                     PathEventOutcome::Filled {
@@ -325,6 +350,7 @@ impl BrokerState {
                 mark: candidate.crossing_price,
             };
         };
+        let prior = self.position_size;
         let filled_qty = pending.reserved_quantity.min(self.position_size.abs());
         let before = self.public_fill_event_count();
         self.fill_pending_exit(
@@ -339,8 +365,16 @@ impl BrokerState {
             pending.target_trade_key,
             filled_qty,
         );
+        let ids = self.order_book.entries_mut().release_stop_cover(
+            prior,
+            (prior - self.position_size).abs().min(filled_qty),
+            self.quantity_rules,
+        );
+        for id in &ids {
+            self.redistribute_exit_quantity(id);
+        }
         if self.position_size == 0.0 {
-            self.order_book.exits_mut().clear_all();
+            self.order_book.exits_mut().retain_for_pending_entries(&ids);
         } else if self.close_entries_rule == pine_ir::StrategyCloseEntriesRule::Any
             && !self.has_open_position_for_entry(&pending.from_entry)
         {
@@ -456,7 +490,8 @@ impl BrokerState {
                     metadata: pending.metadata.clone(),
                 });
             }
-            let stop = self.stop_at_market_reversal(&pending, first_key, bar_index, fill_price);
+            let stop =
+                self.triggered_reversal_stop(&pending, Some(first_key), bar_index, fill_price);
             self.fill_one_pending_market_entry(pending, bar_index, time, fill_price, same_bar);
             if let Some(order) = stop
                 && self.trade_ledger.open_by_key(order.trade_key).is_none()
@@ -484,23 +519,23 @@ impl BrokerState {
         }
     }
 
-    fn stop_at_market_reversal(
+    fn triggered_reversal_stop(
         &self,
         pending: &PendingEntry,
-        first_key: u64,
+        market_batch: Option<u64>,
         bar_index: usize,
         mark: f64,
     ) -> Option<TriggeredReversalStop> {
         if !pending.enforce_pyramiding || self.trade_ledger.open_count() == 0 {
             return None;
         }
-        // Market batches pair the front FIFO trade with the reversal.
-        // Do not promote partial or independently targeted exits.
+        // A market batch only carries a full exit on a paired entry.
+        // A triggered stop order can carry a partial reservation too.
         let trade = self.trade_ledger.open_at(0)?;
         if pending.trade_direction() == trade.direction || pending.id == trade.id {
             return None;
         }
-        if trade.key < first_key
+        if market_batch.is_some_and(|first_key| trade.key < first_key)
             && !self.order_book.entries().iter().any(|p| {
                 p.enforce_pyramiding
                     && p.kind == PendingEntryKind::Market
@@ -514,7 +549,8 @@ impl BrokerState {
             if x.from_entry != trade.id
                 || x.target_trade_key.is_some_and(|key| key != trade.key)
                 || x.last_update_bar_index >= bar_index
-                || x.reserved_quantity < trade.quantity
+                || x.reserved_quantity <= 0.0
+                || (market_batch.is_some() && x.reserved_quantity < trade.quantity)
             {
                 return false;
             }
@@ -544,7 +580,9 @@ impl BrokerState {
         Some(TriggeredReversalStop {
             trade_key: trade.key,
             id: exit.id.clone(),
-            qty: -trade.direction.signed_quantity(trade.quantity),
+            qty: -trade
+                .direction
+                .signed_quantity(exit.reserved_quantity.min(trade.quantity)),
             metadata,
         })
     }

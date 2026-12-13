@@ -33,6 +33,8 @@ pub(super) struct PendingEntry {
     pub(super) direction: PendingEntryDirection,
     pub(super) kind: PendingEntryKind,
     pub(super) quantity: f64,
+    // Portion of a stop reversal originally intended to close the old side.
+    pub(super) stop_cover: f64,
     pub(super) limit_placed_flat: bool,
     pub(super) same_bar_percent_of_equity: Option<f64>,
     pub(super) created_bar_index: usize,
@@ -151,6 +153,33 @@ impl PendingEntryBook {
             (first.direction == entry.direction).then_some(size + entry.quantity)
         })?;
         Some((first.direction, size))
+    }
+
+    pub(super) fn set_stop_cover(&mut self, id: &str, size: f64) {
+        if let Some(pending) = self.entries.iter_mut().find(|p| p.id == id) {
+            pending.stop_cover = size;
+        }
+    }
+
+    // A resting reversal keeps its transaction size when an exit gets
+    // there first. Only the part still covering the old side can move
+    // into the quantity to open. Replacement resets both components.
+    pub(super) fn release_stop_cover(
+        &mut self,
+        prior: f64,
+        closed: f64,
+        rules: crate::QuantityRules,
+    ) -> std::collections::HashSet<String> {
+        let mut ids = std::collections::HashSet::new();
+        for entry in &mut self.entries {
+            if entry.stop_cover > 0.0 && entry.trade_direction().signed_quantity(prior) < 0.0 {
+                let released = closed.min(entry.stop_cover);
+                entry.stop_cover = rules.remaining(entry.stop_cover, released);
+                entry.quantity += released;
+                ids.insert(entry.id.clone());
+            }
+        }
+        ids
     }
 
     pub(super) fn quantity_for_id(&self, id: &str) -> Option<f64> {
@@ -1042,6 +1071,7 @@ impl PendingEntryBook {
             direction: placement.direction,
             kind: placement.kind,
             quantity: placement.quantity,
+            stop_cover: 0.0,
             limit_placed_flat,
             same_bar_percent_of_equity: None,
             created_bar_index: placement.created_bar_index,

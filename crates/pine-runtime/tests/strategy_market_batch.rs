@@ -805,3 +805,72 @@ if bar_index == 1
         [("Seed", 2.), ("A", 3.), ("Profit", 1.)]
     );
 }
+
+#[test]
+fn competing_stops_keep_the_submitted_reversal_size_and_its_protection() {
+    for (exit_first, size, closing_sizes) in [
+        (false, 2, vec![2., -3., -2.]),
+        (false, 1, vec![2., -3., -1.]),
+        (true, 2, vec![2., -5.]),
+        (true, 1, vec![1., 1., -4.]),
+    ] {
+        let entry = r#"strategy.entry("B", strategy.short, qty=3, stop=99)"#;
+        let exit = format!(r#"strategy.exit("X", "A", qty={size}, stop=99)"#);
+        let (first, second) = if exit_first {
+            (exit.as_str(), entry)
+        } else {
+            (entry, exit.as_str())
+        };
+        let script = format!(
+            r#"//@version=6
+strategy("Paired stops")
+if bar_index == 0
+    strategy.entry("A", strategy.long, qty=2)
+if bar_index == 1
+    {first}
+    {second}
+    strategy.exit("Y", "B", profit=50)
+if bar_index == 2
+    strategy.close_all()
+"#
+        );
+        let s = run(
+            &script,
+            &[[100.; 4], [100.; 4], [100., 100., 98., 98.], [97.; 4]],
+        )
+        .strategy
+        .unwrap();
+        assert_eq!(
+            s.trades.iter().map(|t| t.qty).collect::<Vec<_>>(),
+            closing_sizes
+        );
+        assert_eq!(
+            s.trades[if exit_first && size == 1 { 2 } else { 1 }].exit_price,
+            98.5
+        );
+        if !exit_first {
+            assert_eq!(s.trades.last().unwrap().id, "X");
+        }
+    }
+}
+
+#[test]
+fn a_gap_through_both_stops_prioritizes_the_level_nearest_the_open() {
+    for (open, first, qty) in [(100., "B", 3.), (103., "X", 5.)] {
+        let script = r#"//@version=3
+strategy("Two stops")
+if cum(1)==1
+    strategy.entry("A", strategy.short, qty=2)
+if cum(1)==2
+    strategy.entry("B", strategy.long, qty=3, stop=101)
+    strategy.exit("X", "A", stop=102)
+    strategy.exit("Y", "B", profit=25)
+"#;
+        let s = run(script, &[[100.; 4], [100.; 4], [open, 104., open, 104.]])
+            .strategy
+            .unwrap();
+        assert_eq!(s.orders[1].id, first);
+        assert_eq!(s.trades[1].qty, qty);
+        assert_eq!(s.trades[1].exit_price, open.max(101.) + 0.25);
+    }
+}

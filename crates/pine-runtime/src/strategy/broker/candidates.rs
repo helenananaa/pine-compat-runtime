@@ -89,6 +89,29 @@ pub(super) fn cmp_candidates(
         .then(left.stable_order_key.0.cmp(&right.stable_order_key.0))
 }
 
+fn sort_candidate_slots(
+    candidates: &mut [BrokerCandidate],
+    priority: impl Fn(&BrokerCandidate) -> Option<f64>,
+) {
+    let slots: Vec<_> = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(index, candidate)| priority(candidate).map(|price| (index, price)))
+        .collect();
+    let mut ranked: Vec<_> = slots
+        .iter()
+        .map(|(index, price)| (candidates[*index].clone(), *price))
+        .collect();
+    ranked.sort_by(|(left, left_price), (right, right_price)| {
+        left_price
+            .total_cmp(right_price)
+            .then(left.creation_sequence.cmp(&right.creation_sequence))
+    });
+    for ((index, _), (candidate, _)) in slots.into_iter().zip(ranked) {
+        candidates[index] = candidate;
+    }
+}
+
 impl BrokerState {
     pub(super) fn event_generation(&self) -> u64 {
         self.event_generation
@@ -410,22 +433,47 @@ impl BrokerState {
                     TradeDirection::Long => -price,
                 })
         };
-        let profit_slots: Vec<_> = candidates
-            .iter()
-            .enumerate()
-            .filter_map(|(index, candidate)| priority(candidate).map(|price| (index, price)))
-            .collect();
-        let mut profit_exits: Vec<_> = profit_slots
-            .iter()
-            .map(|(index, price)| (candidates[*index].clone(), *price))
-            .collect();
-        profit_exits.sort_by(|(left, left_price), (right, right_price)| {
-            left_price
-                .total_cmp(right_price)
-                .then(left.creation_sequence.cmp(&right.creation_sequence))
-        });
-        for ((index, _), (candidate, _)) in profit_slots.into_iter().zip(profit_exits) {
-            candidates[index] = candidate;
+        sort_candidate_slots(&mut candidates, priority);
+        // When a gap clears both stops, the level closest to the open
+        // goes first. Equal prices retain submission order. Keep other
+        // orders in their original slots.
+        if !realtime
+            && self.position_size != 0.0
+            && candidates.len() > 1
+            && self.order_book.entries().iter().any(|p| p.stop_cover > 0.0)
+        {
+            sort_candidate_slots(&mut candidates, |candidate| {
+                let level = match candidate.event_kind {
+                    BrokerCandidateEvent::EntryOrOrderFill => {
+                        let entry =
+                            self.order_book.entries().iter().find(|p| {
+                                p.key == candidate.stable_order_key && p.stop_cover > 0.0
+                            })?;
+                        let PendingEntryKind::Stop { price } = entry.kind else {
+                            return None;
+                        };
+                        price
+                    }
+                    BrokerCandidateEvent::ExitFill => {
+                        let exit = self
+                            .order_book
+                            .exits()
+                            .iter()
+                            .find(|p| p.key == candidate.stable_order_key)?;
+                        match exit.trigger {
+                            PendingExitTrigger::Stop(price) => price,
+                            PendingExitTrigger::Bracket { downside, .. }
+                                if exit_stop_marketable(direction, fill, downside) =>
+                            {
+                                downside
+                            }
+                            _ => return None,
+                        }
+                    }
+                    _ => return None,
+                };
+                Some((level - fill).abs())
+            });
         }
         candidates
     }

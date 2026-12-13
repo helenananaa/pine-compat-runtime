@@ -71,6 +71,7 @@ impl<'a> HistoricalRuntime<'a> {
                                 left
                             };
                             if matches!(left, PineValue::Bool(false)) {
+                                self.advance_skipped_history(right)?;
                                 return Ok(PineValue::Bool(false));
                             }
                             let right = self.eval_expr(right)?;
@@ -89,6 +90,7 @@ impl<'a> HistoricalRuntime<'a> {
                                 left
                             };
                             if left.is_condition_true() {
+                                self.advance_skipped_history(right)?;
                                 return Ok(left);
                             }
                             let right = self.eval_expr(right)?;

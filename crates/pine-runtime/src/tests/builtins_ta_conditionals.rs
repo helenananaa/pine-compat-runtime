@@ -777,3 +777,57 @@ plot(smooth2(close, 2))
     assert_eq!(result.plots[0].values[0], PineValue::Na);
     assert_values_close(&result.plots[0].values[1..], &[3.0, 5.0, 7.0]);
 }
+
+#[test]
+fn v6_short_circuit_samples_history_sources_but_not_unindexed_calls() {
+    let source = SourceFile::new(
+        "short-circuit.pine",
+        r#"//@version=6
+indicator("Boolean history")
+gate = bar_index == 2
+reference = ta.ema(close, 2)
+plot(gate and (close + 1.5 * ta.atr(2))[1] == 6.0 ? 1 : 0)
+plot(gate and ta.atr(2)[1] == 2.0 ? 1 : 0)
+plot(not gate or math.abs((close + ta.ema(close, 2))[1] - close[1] - reference[1]) < 0.00001 ? 1 : 0)
+plot(gate and not na(ta.atr(2)) ? 1 : 0)
+"#,
+    );
+    let analysis = analyze_source(&source);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let bars = vec![
+        bar_ohlc(1., 2., 1., 2.),
+        bar_ohlc(2., 4., 1., 3.),
+        bar_ohlc(3., 5., 1., 4.),
+    ];
+    let result = run_historical(&analysis.hir.unwrap(), &bars).unwrap();
+    assert_eq!(result.plots.len(), 4);
+    for (plot, expected) in result.plots.iter().zip([1., 1., 1., 0.]) {
+        assert_values_close(&plot.values[2..], &[expected]);
+    }
+}
+
+#[test]
+fn skipped_history_does_not_evaluate_collection_operations_or_host_time() {
+    let source = SourceFile::new(
+        "short-circuit-effects.pine",
+        r#"//@version=6
+indicator("Skipped calls")
+a = array.new_float(0)
+plot(false and (array.get(a, 0) + 1)[1] > 0 ? 1 : 0)
+plot(true or (timenow + 1)[1] > 0 ? 1 : 0)
+"#,
+    );
+    let analysis = analyze_source(&source);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let result = run_historical(&analysis.hir.unwrap(), &[bar(1.), bar(2.)]).unwrap();
+    assert_values_close(&result.plots[0].values, &[0., 0.]);
+    assert_values_close(&result.plots[1].values, &[1., 1.]);
+}

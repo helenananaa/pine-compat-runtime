@@ -10,7 +10,8 @@ impl<'a> HistoricalRuntime<'a> {
             .map(|arg| self.eval_expr(arg))
             .transpose()?
             .unwrap_or(PineValue::Na);
-        let length = ta_arg(args, 1, "length")
+        let length_arg = ta_arg(args, 1, "length");
+        let length = length_arg
             .map(|arg| self.eval_expr(arg))
             .transpose()?
             .and_then(|value| value.as_i64())
@@ -27,11 +28,12 @@ impl<'a> HistoricalRuntime<'a> {
             .rolling_windows
             .entry(RollingWindowKey::Single(call_site_id))
             .or_default();
-        window.push_sma_for_bar(
-            source.as_f64().filter(|value| value.is_finite()),
-            length,
-            self.bars,
-        );
+        let sample = source.as_f64().filter(|value| value.is_finite());
+        if length_arg.is_some_and(|arg| arg.pine_type.qualifier == pine_ir::Qualifier::Series) {
+            window.push_dynamic_sma_for_bar(sample, length, self.bars);
+        } else {
+            window.push_sma_for_bar(sample, length, self.bars);
+        }
         if !window.is_ready(length) {
             return Ok(PineValue::Na);
         }

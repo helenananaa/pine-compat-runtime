@@ -831,3 +831,66 @@ plot(true or (timenow + 1)[1] > 0 ? 1 : 0)
     assert_values_close(&result.plots[0].values, &[0., 0.]);
     assert_values_close(&result.plots[1].values, &[1., 1.]);
 }
+
+#[test]
+fn sma_counts_valid_samples_across_gaps_and_forming_replacements() {
+    for version in [5, 6] {
+        let source = SourceFile::new(
+            "sparse-sma.pine",
+            format!(
+                r#"//@version={version}
+indicator("Sparse SMA")
+s = close < 0 ? na : close
+plot(ta.sma(s, 3))
+plot(ta.sma(s, 1))
+plot(ta.sma(s, bar_index % 2 == 0 ? 2 : 3))
+"#
+            ),
+        );
+        let analysis = analyze_source(&source);
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        let program = analysis.hir.unwrap();
+        let bars = [-1., 3., -1., 0., -1., 9., -1., -1., 6., -1., 12.]
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| Bar {
+                time: i as i64 * 60_000,
+                ..bar(c)
+            })
+            .collect::<Vec<_>>();
+        let result = run_historical(&program, &bars).unwrap();
+        assert_eq!(result.plots[0].values[..5], vec![PineValue::Na; 5]);
+        assert_values_close(&result.plots[0].values[5..], &[4., 4., 4., 5., 5., 9.]);
+        assert_eq!(result.plots[2].values[..4], vec![PineValue::Na; 4]);
+        assert_values_close(
+            &result.plots[2].values[4..],
+            &[1.5, 4., 4.5, 4., 7.5, 5., 9.],
+        );
+        assert_eq!(result.plots[1].values[0], PineValue::Na);
+        assert_values_close(
+            &result.plots[1].values[1..],
+            &[3., 3., 0., 0., 9., 9., 9., 6., 6., 12.],
+        );
+        let mut realtime = RealtimeRuntime::new(&program);
+        for input in bars {
+            realtime
+                .update(BarUpdate::forming(Bar {
+                    time: input.time,
+                    ..bar(99.)
+                }))
+                .unwrap();
+            realtime
+                .update(BarUpdate::forming(Bar {
+                    time: input.time,
+                    ..bar(-1.)
+                }))
+                .unwrap();
+            realtime.update(BarUpdate::confirmed(input)).unwrap();
+        }
+        assert_eq!(realtime.result(), result);
+    }
+}

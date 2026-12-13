@@ -814,7 +814,18 @@ places the new one. `strategy.cancel(id)` clears matching pending generic
 orders, pending exits, deferred relative exits, and pending closes, including
 when those families share a public id. Generic-order reductions allocate FIFO, or
 id-specific ANY when `close_entries_rule` is ANY and the order id matches an
-open entry; unmatched ANY stays FIFO. Const/simple `oca_name` with explicit
+open entry. Unmatched ANY stays FIFO.
+
+For a pending `strategy.order`, a named relative profit or loss exit waits for
+the opening portion of the fill. A partial reduction alone does not activate
+it. On reversal, subtract the covered quantity on the configured quantity
+grid before reserving percentages. When adding to the same ID, price each
+target from its own fill. Under FIFO, the lot that owns the target and the
+trades that absorb its execution can differ. Consuming a public trade does
+not by itself cancel the remaining reservation of its source lot.
+See the [order netting comparisons](NATIVE_ORDER_NETTING_20261213.md).
+
+Const/simple `oca_name` with explicit
 `strategy.oca.none` keeps grouped `strategy.entry` and `strategy.order`
 intents independent. `strategy.oca.cancel` cancels still-pending same-group
 entry and generic-order peers after a fill, in internal creation order, and

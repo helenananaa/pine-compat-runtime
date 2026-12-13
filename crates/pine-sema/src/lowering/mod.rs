@@ -255,18 +255,8 @@ impl Analyzer {
                 else_branch,
             } => HirStmtKind::If {
                 condition: self.lower_expr_with_params(condition, param_exprs, param_types)?,
-                then_branch: then_branch
-                    .iter()
-                    .map(|statement| {
-                        self.lower_stmt_with_params(statement, param_exprs, param_types)
-                    })
-                    .collect::<Option<_>>()?,
-                else_branch: else_branch
-                    .iter()
-                    .map(|statement| {
-                        self.lower_stmt_with_params(statement, param_exprs, param_types)
-                    })
-                    .collect::<Option<_>>()?,
+                then_branch: self.lower_if_statements(then_branch, param_exprs, param_types)?,
+                else_branch: self.lower_if_statements(else_branch, param_exprs, param_types)?,
             },
             StmtKind::For {
                 counter,
@@ -668,21 +658,13 @@ impl Analyzer {
                 condition,
                 then_branch,
                 else_branch,
-            } => {
-                let condition = self.lower_expr_with_params(condition, param_exprs, param_types)?;
-                let then_expr =
-                    self.lower_expr_branch_return(then_branch, param_exprs, param_types)?;
-                let else_expr = if else_branch.is_empty() {
-                    self.implicit_conditional_default(then_expr.pine_type.kind)
-                } else {
-                    self.lower_expr_branch_return(else_branch, param_exprs, param_types)?
-                };
-                HirExprKind::Ternary {
-                    condition: Box::new(condition),
-                    then_expr: Box::new(then_expr),
-                    else_expr: Box::new(else_expr),
-                }
-            }
+            } => self.lower_if_expression(
+                condition,
+                then_branch,
+                else_branch,
+                param_exprs,
+                param_types,
+            )?,
             ExprKind::Switch { selector, arms } => HirExprKind::Switch {
                 selector: match selector {
                     Some(selector) => Some(Box::new(self.lower_expr_with_params(
@@ -1097,6 +1079,16 @@ impl Analyzer {
                         expr,
                         PineType::new(Qualifier::Series, lowered_expr.pine_type.kind),
                     );
+                }
+                if self.lowering_if_body
+                    && !matches!(lowered_expr.kind, HirExprKind::Builtin(_))
+                    && matches!(
+                        lowered_expr.pine_type.kind,
+                        ValueKind::Int | ValueKind::Float
+                    )
+                    && let Some(id) = lowered_expr.series_id
+                {
+                    self.execution_scoped_series_ids.insert(id);
                 }
                 HirExprKind::History {
                     expr: Box::new(lowered_expr),

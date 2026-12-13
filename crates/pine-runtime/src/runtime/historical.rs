@@ -1227,6 +1227,16 @@ impl<'a> HistoricalRuntime<'a> {
             self.strategy_scheduler.begin_script_pass()?;
         }
         self.strategy_broker.begin_order_pass();
+        // Account series belong to the chart even when only read in a
+        // local branch. Capture the pass before immediate closes settle.
+        if !self.metadata.strategy_history_sources.is_empty() {
+            let metadata = Arc::clone(&self.metadata);
+            for (id, name) in &metadata.strategy_history_sources {
+                let value = self.eval_builtin_value(name);
+                self.active_series.insert(*id);
+                self.current_series.insert(*id, value);
+            }
+        }
         let position_size = self
             .external_value("strategy.position_size")
             .and_then(|value| value.as_f64())

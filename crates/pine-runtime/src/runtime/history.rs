@@ -2,7 +2,7 @@ use pine_ir::{HirBinaryOp, HirExpr, HirExprKind, HirHistoryOffset};
 
 use crate::*;
 
-// A v6 boolean short circuit skips the right operand, but a historical
+// A skipped boolean or ternary operand can still contain a historical
 // numeric expression in it needs a sample for the next bar. Restrict this
 // to computations that cannot run user code or mutate external state.
 fn can_sample_history(expr: &HirExpr, depth: u32, timenow: Option<pine_ir::SymbolId>) -> bool {
@@ -42,10 +42,24 @@ impl<'a> HistoricalRuntime<'a> {
         if self.program.series_history.is_empty() {
             return Ok(());
         }
-        self.sample_history_operands(rhs, self.eval_expr_depth)
+        self.sample_history_operands(rhs, self.eval_expr_depth, true)
     }
 
-    fn sample_history_operands(&mut self, rhs: &HirExpr, depth: u32) -> Result<(), RuntimeError> {
+    // An if-expression is also lowered as a ternary. A skipped if arm
+    // carries its last sample instead of evaluating the source again.
+    pub(super) fn advance_ternary_history(&mut self, rhs: &HirExpr) -> Result<(), RuntimeError> {
+        if self.program.series_history.is_empty() {
+            return Ok(());
+        }
+        self.sample_history_operands(rhs, self.eval_expr_depth, false)
+    }
+
+    fn sample_history_operands(
+        &mut self,
+        rhs: &HirExpr,
+        depth: u32,
+        include_scoped: bool,
+    ) -> Result<(), RuntimeError> {
         if depth >= MAX_RUNTIME_EVAL_DEPTH {
             return Ok(());
         }
@@ -53,22 +67,24 @@ impl<'a> HistoricalRuntime<'a> {
             HirExprKind::History {
                 expr,
                 offset: HirHistoryOffset::Constant(1..),
-            } if expr
-                .series_id
-                .is_some_and(|id| self.metadata.requires_history(id))
-                && !matches!(expr.kind, HirExprKind::Symbol(_) | HirExprKind::Builtin(_))
+            } if expr.series_id.is_some_and(|id| {
+                self.metadata.requires_history(id)
+                    && (include_scoped || !self.metadata.execution_scoped(id))
+            }) && !matches!(expr.kind, HirExprKind::Symbol(_) | HirExprKind::Builtin(_))
                 && can_sample_history(expr, depth + 1, self.program.timenow_symbol) =>
             {
                 self.eval_expr(expr)?;
             }
-            HirExprKind::Unary { expr, .. } => self.sample_history_operands(expr, depth + 1)?,
+            HirExprKind::Unary { expr, .. } => {
+                self.sample_history_operands(expr, depth + 1, include_scoped)?
+            }
             HirExprKind::Binary { left, right, .. } => {
-                self.sample_history_operands(left, depth + 1)?;
-                self.sample_history_operands(right, depth + 1)?;
+                self.sample_history_operands(left, depth + 1, include_scoped)?;
+                self.sample_history_operands(right, depth + 1, include_scoped)?;
             }
             HirExprKind::Call { args, .. } => {
                 for arg in args {
-                    self.sample_history_operands(&arg.value, depth + 1)?;
+                    self.sample_history_operands(&arg.value, depth + 1, include_scoped)?;
                 }
             }
             // A skipped local branch, loop or function body stays inactive.

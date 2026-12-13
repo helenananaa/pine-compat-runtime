@@ -18,6 +18,7 @@ pub(crate) struct RuntimeMetadata {
     // Zero-depth series need no current sample, commit or activation bookkeeping.
     history: HashSet<SeriesId>,
     execution_scoped: HashSet<SeriesId>,
+    pub(super) strategy_history_sources: Vec<(SeriesId, String)>,
     persistent_slots: [Vec<VarSlotId>; 3],
     // Built on first use: most programs never evaluate a requested context.
     request_dependencies: OnceLock<RequestDependencyIndex>,
@@ -40,9 +41,32 @@ impl RuntimeMetadata {
                 .map(|requirement| requirement.series_id)
                 .collect(),
             execution_scoped: program.execution_scoped_series.iter().copied().collect(),
+            strategy_history_sources: Vec::new(),
             persistent_slots: Default::default(),
             request_dependencies: OnceLock::new(),
         };
+        if program.script_mode == pine_ir::ScriptMode::Strategy
+            && program.language_version.is_some_and(|v| v >= 5)
+            && !metadata.history.is_empty()
+        {
+            let mut seen = HashSet::new();
+            super::hir_walk::statements(&program.statements, &mut |expression| {
+                if let pine_ir::HirExprKind::History { expr, .. } = &expression.kind
+                    && let pine_ir::HirExprKind::Builtin(name) = &expr.kind
+                    && name.starts_with("strategy.")
+                    && name != "strategy.position_size"
+                    && matches!(
+                        expr.pine_type.kind,
+                        pine_ir::ValueKind::Float | pine_ir::ValueKind::Int
+                    )
+                    && let Some(id) = expr.series_id
+                    && metadata.requires_history(id)
+                    && seen.insert(id)
+                {
+                    metadata.strategy_history_sources.push((id, name.clone()));
+                }
+            });
+        }
         for (index, symbol) in program.symbols.iter().enumerate() {
             // Match the previous first-symbol lookup, including manually
             // constructed HIR with repeated display names or sparse IDs.

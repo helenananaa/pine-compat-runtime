@@ -1263,3 +1263,101 @@ fn at_time(time: i64, mut bar: Bar) -> Bar {
     bar.time = time;
     bar
 }
+
+#[test]
+fn if_history_carries_by_chart_bar_and_keeps_branch_samples_separate() {
+    for version in [5, 6] {
+        let source = SourceFile::new(
+            "if_history.pine",
+            format!(
+                r#"//@version={version}
+indicator("History in separate branches")
+g = bar_index % 2 == 0
+base = (close + 10)[1]
+float inner = na
+float older = na
+float local = na
+if g
+    z = bar_index == 2 ? float(na) : close
+    local := z[1]
+    inner := (close + 10)[1]
+    lag = bar_index == 4 ? 3 : 2
+    older := (close + 10)[lag]
+else
+    inner := (close + 10)[1]
+as_value = if g
+    (close + 10)[1]
+else
+    float(na)
+plot(base)
+plot(inner)
+plot(older)
+plot(local)
+plot(as_value)
+plot(g ? (close + 20)[1] : na)
+"#
+            ),
+        );
+        let analysis = analyze_source(&source);
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        let program = analysis.hir.unwrap();
+        let bars = (1..=7)
+            .map(|i| at_time(i * 60_000, bar(i as f64)))
+            .collect::<Vec<_>>();
+        let result = run_historical(&program, &bars).unwrap();
+        use PineValue::{Float as F, Na};
+        let expected = [
+            [Na, F(11.), F(12.), F(13.), F(14.), F(15.), F(16.)],
+            [Na, Na, F(11.), F(12.), F(13.), F(14.), F(15.)],
+            [Na, Na, F(11.), Na, F(11.), Na, F(15.)],
+            [Na, Na, F(1.), Na, Na, Na, F(5.)],
+            [Na, Na, F(11.), Na, F(13.), Na, F(15.)],
+            [Na, Na, F(22.), Na, F(24.), Na, F(26.)],
+        ];
+        assert_eq!(result.plots.len(), expected.len());
+        for (plot, values) in result.plots.iter().zip(expected) {
+            assert_eq!(plot.values, values, "v{version}");
+        }
+        let mut realtime = RealtimeRuntime::new(&program);
+        for input in bars {
+            realtime
+                .update(BarUpdate::forming(at_time(input.time, bar(100.))))
+                .unwrap();
+            realtime.update(BarUpdate::confirmed(input)).unwrap();
+        }
+        assert_eq!(realtime.result(), result);
+    }
+}
+
+#[test]
+fn intermittent_atr_history_keeps_last_computed_band_without_advancing_atr() {
+    let source = SourceFile::new(
+        "band.pine",
+        r#"//@version=6
+indicator("Intermittent band")
+float previous = na
+if bar_index % 3 == 0
+    previous := (close + 1.5 * ta.atr(2))[1]
+plot(previous)
+"#,
+    );
+    let analysis = analyze_source(&source);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let bars = (0..7)
+        .map(|i| {
+            let range = if i % 3 == 0 { 2. } else { 10. };
+            at_time(i * 60_000, bar_ohlc(10., 10. + range, 10., 10.))
+        })
+        .collect::<Vec<_>>();
+    let result = run_historical(&analysis.hir.unwrap(), &bars).unwrap();
+    assert_eq!(result.plots[0].values[..6], vec![PineValue::Na; 6]);
+    assert_eq!(result.plots[0].values[6], PineValue::Float(13.));
+}

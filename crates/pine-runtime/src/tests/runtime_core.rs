@@ -2112,7 +2112,7 @@ plot((close > close[1]) or true ? 1 : 0)
 }
 
 #[test]
-fn skipped_branch_history_commits_na() {
+fn ternary_skips_the_result_but_keeps_the_source_on_chart_time() {
     let source = SourceFile::new(
         "test.pine",
         r#"indicator("skip hist")
@@ -2131,7 +2131,10 @@ plot(v)
         &[bar(10.0), bar(11.0), bar(12.0), bar(13.0), bar(14.0)],
     )
     .expect("runtime result");
-    assert_eq!(result.plots[0].values, vec![PineValue::Na; 5]);
+    // Scope5605/6: unlike an if block, this source uses the previous
+    // chart bar even though the ternary selected na on that bar.
+    use PineValue::{Float, Na};
+    assert_eq!(result.plots[0].values, [Na, Na, Float(12.), Na, Float(14.)]);
 }
 
 #[test]

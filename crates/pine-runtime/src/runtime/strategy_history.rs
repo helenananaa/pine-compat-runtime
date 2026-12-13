@@ -1,5 +1,6 @@
 //! Position history advances on every strategy script pass, including guarded
-//! reads, but retains only the depth demanded by position itself.
+//! reads, but retains only the depth demanded by position itself. Other numeric
+//! strategy statistics use ordinary retained series sampled on each pass.
 use pine_ir::{HirExprKind, HirHistoryOffset, HirProgram};
 
 pub(crate) fn position_history_depth(program: &HirProgram) -> Option<usize> {
@@ -62,6 +63,47 @@ mod tests {
             low: 9.,
             close: 10.,
             volume: 1.,
+        }
+    }
+
+    #[test]
+    fn guarded_stats_read_prior_chart_bars_even_on_the_first_execution() {
+        for version in [5, 6] {
+            let hir = program(&format!(
+                r#"//@version={version}
+strategy("Guarded statistics")
+if bar_index == 0
+    strategy.entry("A",strategy.long,qty=1)
+if bar_index == 2
+    strategy.close_all()
+float profit = na
+float price = na
+int closed = na
+int opened = na
+if bar_index == 5
+    profit := strategy.netprofit[1]
+    closed := strategy.closedtrades[1]
+    opened := strategy.opentrades[3]
+    price := strategy.position_avg_price[3]
+plot(profit)
+plot(closed)
+plot(opened)
+plot(price)
+"#
+            ));
+            let mut runtime = HistoricalRuntime::new(&hir);
+            for i in 0..6 {
+                let mut input = bar(i);
+                if i == 3 {
+                    input.open = 11.;
+                }
+                runtime.append_bar(input).unwrap();
+            }
+            let result = runtime.result();
+            assert_eq!(result.plots.len(), 4);
+            for (plot, expected) in result.plots.iter().zip([1., 1., 1., 10.]) {
+                assert_eq!(plot.values[5].as_f64(), Some(expected), "v{version}");
+            }
         }
     }
 

@@ -137,13 +137,17 @@ impl<'a> HistoricalRuntime<'a> {
                 then_expr,
                 else_expr,
             } => {
-                let value = match self.eval_expr(condition)? {
+                let (selected, skipped) = match self.eval_expr(condition)? {
                     PineValue::Bool(true) | PineValue::ConstantBool { .. } => {
-                        self.eval_expr(then_expr)?
+                        (then_expr, else_expr)
                     }
-                    PineValue::Bool(false) | PineValue::Na => self.eval_expr(else_expr)?,
-                    _ => PineValue::Na,
+                    PineValue::Bool(false) | PineValue::Na => (else_expr, then_expr),
+                    _ => return Ok(PineValue::Na),
                 };
+                if self.program.language_version.is_some_and(|v| v >= 5) {
+                    self.advance_ternary_history(skipped)?;
+                }
+                let value = self.eval_expr(selected)?;
                 if condition.pine_type.qualifier == pine_ir::Qualifier::Const {
                     value
                 } else {

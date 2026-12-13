@@ -289,6 +289,14 @@ entry or an earlier pending market reversal can free capacity. Keep the
 subsequent entry pending and check capacity again at execution. Cancelling
 the reversal does not bypass this check.
 
+An opposite-side stop entry includes the quantity needed to cover the
+position at submission. If a protective exit fills first, its closed
+quantity becomes part of the new opening size. If the reversing entry
+fills first at a shared trigger, an already triggered protective stop
+can open a separate lot for its reserved size. At a gap open the nearer
+stop has priority, with submission order breaking ties. See the
+[p34 stop comparisons](NATIVE_STOP_HISTORY_20261213.md).
+
 With FIFO partial exits, a reported close can consume the oldest trade
 while several originating entries still have unexited quantities. The
 broker tracks their pyramiding slots separately from the open trades
@@ -1157,9 +1165,15 @@ value-producing expression. Void side-effect calls such as `alert()` are not
 valid branch results, and neither are trailing declarations or reassignment
 statements.
 
-For v6 scripts, `and` and `or` use lazy evaluation: the right operand is skipped
-when the left operand already determines the result. Earlier-version scripts
-keep strict operand evaluation for this runtime's legacy subset.
+For v6 scripts, `and` and `or` skip the right-hand result when the left
+operand determines the answer. A positive constant history reference
+can still sample its numeric source on that bar. For example, in
+`held and high > (close + 1.5 * ta.atr(12))[1]` the price band advances
+even while flat. An unindexed ATR in the skipped operand stays inactive.
+This path admits numeric arithmetic and ATR, EMA, SMA and RMA calls with
+supported inputs. It does not execute skipped blocks, user functions or
+collection operations. See the [p21 comparison](NATIVE_STOP_HISTORY_20261213.md).
+Earlier versions keep strict operand evaluation.
 
 `for i = start to end` loops over an inclusive integer range. The runtime
 increments when `start <= end` and decrements when `start > end`. An explicit

@@ -29,7 +29,7 @@ mod price_flow;
 mod ta_state;
 pub(crate) use collections::CollectionCheckpoint;
 use price_flow::PriceFlowCheckpoint;
-pub(crate) use ta_state::{CrossCallState, TaRollbackState};
+pub(crate) use ta_state::TaRollbackState;
 type KnownRequestedTimes = Arc<HashMap<crate::RequestKey, Arc<[i64]>>>;
 
 #[derive(Clone)]

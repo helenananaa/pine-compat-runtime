@@ -92,14 +92,6 @@ impl HistoricalRuntime<'_> {
         for values in self.ta_state.valuewhen_state.values() {
             pending.extend(values.iter().filter(can_reference_collection));
         }
-        for cross in self.ta_state.cross_state.values() {
-            pending.extend([
-                &cross.current_left,
-                &cross.current_right,
-                &cross.previous_left,
-                &cross.previous_right,
-            ]);
-        }
         for evaluation in self.request_evaluations.values() {
             pending.extend(evaluation.capture_values().filter(can_reference_collection));
         }

@@ -859,6 +859,71 @@ plot(under ? 1 : 0)
 }
 
 #[test]
+fn crosses_skip_incomplete_pairs_and_distinguish_touches_from_side_changes() {
+    for version in [5, 6] {
+        let source = SourceFile::new(
+            "paired-cross.pine",
+            format!(
+                r#"//@version={version}
+indicator("paired crosses")
+x = close < 0 ? na : close
+y = bar_index == 2 or bar_index == 6 ? na : 2.0
+plot(ta.cross(x, y) ? 1 : 0)
+plot(ta.crossover(x, y) ? 1 : 0)
+plot(ta.crossunder(x, y) ? 1 : 0)
+plot(ta.cross(2.0, x) ? 1 : 0)
+"#
+            ),
+        );
+        let analysis = analyze_source(&source);
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        let program = analysis.hir.unwrap();
+        let bars = [-1., 3., 1., -1., 1., 2., 3., 1., 2., 3., 2., -1., 3., 1.]
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| Bar {
+                time: i as i64 * 60_000,
+                ..bar(c)
+            })
+            .collect::<Vec<_>>();
+        let result = run_historical(&program, &bars).unwrap();
+        assert_values_close(
+            &result.plots[0].values,
+            &[0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 1.],
+        );
+        assert_values_close(
+            &result.plots[1].values,
+            &[0., 0., 0., 0., 0., 0., 0., 0., 0., 1., 0., 0., 1., 0.],
+        );
+        assert_values_close(
+            &result.plots[2].values,
+            &[0., 0., 0., 0., 1., 0., 0., 1., 0., 0., 0., 0., 0., 1.],
+        );
+        assert_values_close(
+            &result.plots[3].values,
+            &[0., 0., 1., 0., 0., 0., 1., 1., 0., 1., 0., 0., 0., 1.],
+        );
+        let mut realtime = RealtimeRuntime::new(&program);
+        for input in bars {
+            for c in [3., 1., -1.] {
+                realtime
+                    .update(BarUpdate::forming(Bar {
+                        time: input.time,
+                        ..bar(c)
+                    }))
+                    .unwrap();
+            }
+            realtime.update(BarUpdate::confirmed(input)).unwrap();
+        }
+        assert_eq!(realtime.result(), result);
+    }
+}
+
+#[test]
 fn cross_calls_keep_their_own_history_when_conditional_execution_skips_bars() {
     let source = SourceFile::new(
         "test.pine",

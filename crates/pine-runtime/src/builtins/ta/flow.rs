@@ -1,4 +1,4 @@
-use crate::runtime::historical::CrossCallState;
+use std::cmp::Ordering::{Equal, Greater, Less};
 
 use super::*;
 
@@ -604,57 +604,30 @@ impl<'a> HistoricalRuntime<'a> {
         let Some(right_arg) = ta_arg(args, 1, "source2") else {
             return Ok(PineValue::Bool(false));
         };
-        let current_left = self.eval_expr(left_arg)?;
-        let current_right = self.eval_expr(right_arg)?;
-        let Some(_left_series_id) = left_arg.series_id else {
-            return Ok(PineValue::Bool(false));
-        };
-        let bar_index = self.bars;
-        let state = self
-            .ta_state
-            .cross_state
-            .entry(call_site_id)
-            .or_insert_with(|| CrossCallState {
-                bar_index,
-                current_left: PineValue::Na,
-                current_right: PineValue::Na,
-                previous_left: PineValue::Na,
-                previous_right: PineValue::Na,
-            });
-        if state.bar_index != bar_index {
-            state.previous_left = state.current_left.clone();
-            state.previous_right = state.current_right.clone();
-            state.bar_index = bar_index;
+        let left = self.eval_expr(left_arg)?.as_f64();
+        let right = self.eval_expr(right_arg)?.as_f64();
+        let state = self.ta_state.cross_state.entry(call_site_id).or_default();
+        if state.bar_index != self.bars {
+            state.previous = state.current;
+            state.bar_index = self.bars;
         }
-        let previous_left = state.previous_left.clone();
-        let previous_right = if right_arg.series_id.is_some() {
-            state.previous_right.clone()
-        } else {
-            current_right.clone()
-        };
-        state.current_left = current_left.clone();
-        state.current_right = current_right.clone();
 
-        let Some(current_left) = current_left.as_f64() else {
-            return Ok(PineValue::Bool(false));
+        // Compare complete pairs only. Always start from the committed side,
+        // even if an earlier evaluation on this bar supplied a valid pair.
+        let side = left.zip(right).and_then(|(a, b)| a.partial_cmp(&b));
+        state.current = match (mode, side) {
+            (_, None) | (CrossMode::Any, Some(Equal)) => state.previous,
+            _ => side,
         };
-        let Some(current_right) = current_right.as_f64() else {
-            return Ok(PineValue::Bool(false));
-        };
-        let Some(previous_left) = previous_left.as_f64() else {
-            return Ok(PineValue::Bool(false));
-        };
-        let Some(previous_right) = previous_right.as_f64() else {
-            return Ok(PineValue::Bool(false));
-        };
-
-        let crossed_over = current_left > current_right && previous_left <= previous_right;
-        let crossed_under = current_left < current_right && previous_left >= previous_right;
-        Ok(PineValue::Bool(match mode {
-            CrossMode::Any => crossed_over || crossed_under,
-            CrossMode::Over => crossed_over,
-            CrossMode::Under => crossed_under,
-        }))
+        // A touch resets the directional tests. A two-way cross instead
+        // requires a change from the last strictly opposite side.
+        Ok(PineValue::Bool(matches!(
+            (mode, state.previous, side),
+            (CrossMode::Any, Some(Less), Some(Greater))
+                | (CrossMode::Any, Some(Greater), Some(Less))
+                | (CrossMode::Over, Some(Less | Equal), Some(Greater))
+                | (CrossMode::Under, Some(Greater | Equal), Some(Less))
+        )))
     }
 
     pub(crate) fn eval_barssince(

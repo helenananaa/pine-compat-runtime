@@ -15,13 +15,11 @@ use crate::algorithms::rolling_window::{RollingWindowKey, RollingWindowState};
 use crate::builtins::ta::{MacdState, PivotPointState, RsiState, VwapState};
 use crate::runtime::valuewhen_history::ValueWhenHistory;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct CrossCallState {
     pub(crate) bar_index: usize,
-    pub(crate) current_left: PineValue,
-    pub(crate) current_right: PineValue,
-    pub(crate) previous_left: PineValue,
-    pub(crate) previous_right: PineValue,
+    pub(crate) previous: Option<std::cmp::Ordering>,
+    pub(crate) current: Option<std::cmp::Ordering>,
 }
 
 // A second evaluation on the same bar replaces the provisional result.

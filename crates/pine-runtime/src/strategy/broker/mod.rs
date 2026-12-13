@@ -1111,6 +1111,12 @@ impl BrokerState {
         if self.position_size == 0.0 || pending.reserved_quantity <= 0.0 {
             return false;
         }
+        if let Some(key) = pending.fifo_lot_key() {
+            return self
+                .trade_ledger
+                .exit_lot(key)
+                .is_some_and(|lot| lot.quantity > 0.0);
+        }
         if let Some(key) = pending.target_trade_key {
             return self.trade_ledger.open_quantity_for_key(key) > 0.0;
         }

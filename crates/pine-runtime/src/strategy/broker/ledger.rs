@@ -148,6 +148,14 @@ impl TradeLedger {
         self.rebuild_net_position();
     }
 
+    pub(super) fn exit_lot(&self, key: u64) -> Option<&ExitLot> {
+        let index = self
+            .exit_lots
+            .binary_search_by_key(&key, |lot| lot.key)
+            .ok()?;
+        self.exit_lots.get(index)
+    }
+
     pub(super) fn exit_queue(&self) -> ExitQueue {
         let mut buckets = 16_u32;
         while self.entry_sequence.len() > (buckets as usize / 4) * 3 && buckets < (1 << 30) {

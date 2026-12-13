@@ -38,7 +38,12 @@ impl BrokerState {
             DeferredRelativeExitTrigger::Combined(spec) => {
                 if let Some((key, _)) = self.last_open_trade_key_and_price_for_entry(entry_id) {
                     self.place_combined_exit_for_trade(
-                        id, key, spec, quantity, bar_index, metadata,
+                        id,
+                        super::combined_exits::CombinedExitTarget::Trade(key),
+                        spec,
+                        quantity,
+                        bar_index,
+                        metadata,
                     );
                 }
             }

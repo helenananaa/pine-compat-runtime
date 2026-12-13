@@ -346,7 +346,14 @@ impl BrokerState {
         let Some(direction) = self.active_close_direction() else {
             return;
         };
-        let qty = pending_exit.reserved_quantity.min(self.position_size.abs());
+        let fifo_lot = pending_exit.fifo_lot_key();
+        let mut qty = pending_exit.reserved_quantity.min(self.position_size.abs());
+        if let Some(key) = fifo_lot {
+            let Some(lot) = self.trade_ledger.exit_lot(key) else {
+                return;
+            };
+            qty = qty.min(lot.quantity);
+        }
         if !qty.is_finite() || qty <= 0.0 {
             self.diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_EXIT_QTY".to_owned(),
@@ -373,7 +380,10 @@ impl BrokerState {
         // Limit numerical reconciliation to a fraction of one configured
         // quantity step. With no grid even a tiny residual is significant.
         let grid_tolerance = self.quantity_rules.grid_tolerance();
-        let allocations = if let Some(target_trade_key) = pending_exit.target_trade_key {
+        let allocations = if fifo_lot.is_some() {
+            self.trade_ledger
+                .allocate_fifo(direction, None, qty, grid_tolerance)
+        } else if let Some(target_trade_key) = pending_exit.target_trade_key {
             self.trade_ledger
                 .allocate_exit_for_key(target_trade_key, qty)
         } else if pending_exit.from_entry.is_empty() && qty == self.position_size.abs() {

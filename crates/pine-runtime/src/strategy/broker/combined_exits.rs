@@ -2,9 +2,9 @@ use super::{
     BrokerState, StrategyExitMetadata,
     ledger::TradeDirection,
     pending_exits::{
-        DeferredRelativeExit, DeferredRelativeExitTrigger, ExitQuantityRequest, PendingExit,
-        PendingExitTrigger, PendingTrailingActivation, PendingTrailingExit, PendingTrailingSpec,
-        PendingTrailingState,
+        DeferredRelativeExit, DeferredRelativeExitTrigger, ExitQuantityRequest, ExitSlice,
+        PendingExit, PendingExitQuantity, PendingExitTrigger, PendingTrailingActivation,
+        PendingTrailingExit, PendingTrailingSpec, PendingTrailingState,
     },
     types::{InternalOrderKey, OcaMember},
 };
@@ -40,7 +40,19 @@ fn zero_offset_activation_ticks(entry: f64, sign: f64, ticks: f64, mintick: f64)
     }
 }
 
+pub(super) enum CombinedExitTarget {
+    Trade(u64),
+    OrderLot(u64),
+}
+
 impl BrokerState {
+    pub(crate) fn has_pending_generic_order(&self, entry: &str) -> bool {
+        self.order_book
+            .entries()
+            .find_by_id(entry)
+            .is_some_and(|order| !order.enforce_pyramiding)
+    }
+
     pub(crate) fn place_combined_exit(
         &mut self,
         id: String,
@@ -59,53 +71,39 @@ impl BrokerState {
             self.order_book
                 .remove_exit_by_identity_and_key(&id, &from_entry, None);
         }
-        if from_entry.is_empty() {
-            let targets = (0..self.trade_ledger.open_count())
-                .filter_map(|i| self.trade_ledger.open_at(i).map(|trade| trade.key))
-                .collect::<Vec<_>>();
-            for key in targets {
-                self.place_combined_exit_for_trade(
-                    id.clone(),
-                    key,
-                    spec,
-                    quantity,
-                    bar_index,
-                    metadata.clone(),
-                );
-            }
-            self.order_book
-                .exits_mut()
-                // Distinct exit IDs share the entry and reserve in call order.
-                .replace_or_append_deferred_relative(DeferredRelativeExit {
-                    id,
-                    from_entry,
-                    trigger: DeferredRelativeExitTrigger::Combined(spec),
-                    quantity,
-                    last_update_bar_index: bar_index,
-                    metadata,
-                });
-        } else if self.first_open_entry_price_for_entry(&from_entry).is_some() {
-            let targets = (0..self.trade_ledger.open_count())
-                .filter_map(|i| self.trade_ledger.open_at(i))
-                .filter(|trade| trade.id == from_entry)
-                .map(|trade| trade.key)
-                .collect::<Vec<_>>();
-            for key in targets {
-                self.place_combined_exit_for_trade(
-                    id.clone(),
-                    key,
-                    spec,
-                    quantity,
-                    bar_index,
-                    metadata.clone(),
-                );
-            }
-        } else if self
-            .order_book
-            .entries()
-            .quantity_for_id(&from_entry)
-            .is_some()
-        {
+        let all = from_entry.is_empty();
+        let order = !all && self.has_pending_generic_order(&from_entry);
+        let targets = (0..self.trade_ledger.open_count())
+            .filter_map(|i| self.trade_ledger.open_at(i))
+            .filter(|trade| all || trade.id == from_entry)
+            .map(|trade| trade.key)
+            .collect::<Vec<_>>();
+        // An order can add another lot under an already open ID. Arm both
+        // the current lots and the as-yet unpriced fill of that order.
+        let defer = all
+            || order
+            || (targets.is_empty()
+                && self
+                    .order_book
+                    .entries()
+                    .quantity_for_id(&from_entry)
+                    .is_some());
+        for key in targets {
+            let target = if order {
+                CombinedExitTarget::OrderLot(key)
+            } else {
+                CombinedExitTarget::Trade(key)
+            };
+            self.place_combined_exit_for_trade(
+                id.clone(),
+                target,
+                spec,
+                quantity,
+                bar_index,
+                metadata.clone(),
+            );
+        }
+        if defer {
             self.order_book
                 .exits_mut()
                 .replace_or_append_deferred_relative(DeferredRelativeExit {
@@ -122,12 +120,15 @@ impl BrokerState {
     pub(super) fn place_combined_exit_for_trade(
         &mut self,
         id: String,
-        key: u64,
+        target: CombinedExitTarget,
         spec: CombinedExitSpec,
         quantity: ExitQuantityRequest,
         bar_index: usize,
         metadata: StrategyExitMetadata,
     ) {
+        let key = match target {
+            CombinedExitTarget::Trade(key) | CombinedExitTarget::OrderLot(key) => key,
+        };
         let Some((from_entry, price, size, direction)) = (0..self.trade_ledger.open_count())
             .filter_map(|i| self.trade_ledger.open_at(i))
             .find(|trade| trade.key == key)
@@ -144,6 +145,19 @@ impl BrokerState {
         };
         let Some(trigger) = self.resolve_combined_exit(spec, price, direction) else {
             return;
+        };
+        let fifo_lot = matches!(target, CombinedExitTarget::OrderLot(_))
+            && self.close_entries_rule != pine_ir::StrategyCloseEntriesRule::Any;
+        let (basis, size) = if fifo_lot {
+            let Some(lot) = self.trade_ledger.exit_lot(key) else {
+                return;
+            };
+            if lot.filled_exit_ids.contains(&id) {
+                return;
+            }
+            (lot.original_quantity, lot.quantity)
+        } else {
+            (size, size)
         };
         let oca_group = self.placing_exit_oca_group();
         let reserved = self.reserved_quantity_excluding_oca_group(
@@ -164,12 +178,26 @@ impl BrokerState {
                 .remove_exit_by_identity_and_key(&id, &from_entry, Some(key));
             return;
         }
-        let Some((quantity, reserved_quantity)) = self.resolve_exit_quantity_request_for_available(
+        let Some((resolved, reserved_quantity)) = self.resolve_exit_quantity_request_for_available(
             quantity,
-            size,
+            basis,
             (size - reserved).max(0.0),
         ) else {
             return;
+        };
+        // Keep the lot that owns the trigger separate from the public FIFO
+        // trades that will absorb its fill.
+        let quantity = if fifo_lot {
+            PendingExitQuantity::PerTrade {
+                request: quantity,
+                sizes: vec![ExitSlice {
+                    key,
+                    qty: reserved_quantity,
+                }],
+                queue: self.trade_ledger.exit_queue(),
+            }
+        } else {
+            resolved
         };
         if self
             .order_book

@@ -258,7 +258,7 @@ fn shared_peer_oca_reservations_preserve_distinct_trade_footprints() {
         for (index, (key, quantity)) in keys.into_iter().zip([1.0, 0.5]).enumerate() {
             broker.place_combined_exit_for_trade(
                 format!("peer-{index}"),
-                key,
+                combined_exits::CombinedExitTarget::Trade(key),
                 protection_spec(),
                 ExitQuantityRequest::Fixed(quantity),
                 1,

@@ -446,6 +446,15 @@ impl PartialEq for PendingExit {
 }
 
 impl PendingExit {
+    // A keyed per-lot exit is priced and debited against its source lot,
+    // even when FIFO has already consumed the corresponding public trade.
+    pub(super) fn fifo_lot_key(&self) -> Option<u64> {
+        match self.quantity {
+            PendingExitQuantity::PerTrade { .. } => self.target_trade_key,
+            _ => None,
+        }
+    }
+
     // Keep a cancellable price instruction for later entries in this
     // position. It owns no quantity until the next matching entry fills.
     pub(super) fn park_for_later_entries(&mut self) -> bool {

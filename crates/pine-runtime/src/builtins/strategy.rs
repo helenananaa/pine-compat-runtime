@@ -946,6 +946,16 @@ impl<'a> HistoricalRuntime<'a> {
         } else {
             (levels.profit, levels.trail_points)
         };
+        // A pending strategy.order may open a new lot under an existing
+        // ID. Preserve the relative levels until we know its fill price.
+        if (profit.is_some() || levels.loss.is_some())
+            && !from_entry.is_empty()
+            && self.strategy_broker.has_pending_generic_order(&from_entry)
+        {
+            levels.profit = profit;
+            levels.trail_points = trail_points;
+            return self.eval_combined_exit(levels, id, from_entry, quantity, metadata);
+        }
         let StrategyExitLevels {
             stop,
             limit,

@@ -168,7 +168,7 @@ impl OrderBook {
     ) {
         self.exits
             .remove_by_identity_and_key(id, from_entry, target_trade_key);
-        self.prune_oca_membership();
+        self.prune_exit_oca_membership();
     }
 
     pub(super) fn after_margin_call(&mut self, ledger: &super::ledger::TradeLedger) {
@@ -206,7 +206,9 @@ impl OrderBook {
             pending_ids.insert(id.to_owned());
         }
         self.exits.retain_for_pending_entries(&pending_ids);
-        self.prune_oca_membership();
+        // The order that crossed zero and its same-tick peers can already
+        // be out of the pending book. They still need their OCA membership.
+        self.prune_exit_oca_membership();
     }
 
     #[allow(dead_code)]
@@ -365,6 +367,14 @@ impl OrderBook {
             .collect::<HashSet<_>>();
         self.oca_membership.retain(|member, _| match member {
             OcaMember::Order(key) => live_order_keys.contains(key),
+            OcaMember::Exit { .. } => true,
+        });
+        self.prune_exit_oca_membership();
+    }
+
+    fn prune_exit_oca_membership(&mut self) {
+        self.oca_membership.retain(|member, _| match member {
+            OcaMember::Order(_) => true,
             OcaMember::Exit {
                 id,
                 from_entry,

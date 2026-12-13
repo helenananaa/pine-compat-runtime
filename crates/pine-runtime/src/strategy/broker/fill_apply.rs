@@ -313,6 +313,11 @@ impl BrokerState {
                 if preserve_pending_entry_exits {
                     self.order_book
                         .retain_exits_for_pending_entries(Some(&id), &[]);
+                } else if transition.opened_trade.is_some() {
+                    self.order_book.retain_exits_for_pending_entries(
+                        Some(&id),
+                        &transition.closed_allocations,
+                    );
                 } else {
                     self.order_book.exits_mut().clear_all();
                 }
@@ -367,6 +372,7 @@ impl BrokerState {
         if let Some(opened) = transition.opened_trade {
             let equity_on_entry = self.cash;
             self.cash += open_cash;
+            let key = self.trade_ledger.next_trade_key();
             self.append_generic_open_trade(
                 EntryFill {
                     id: id.clone(),
@@ -374,7 +380,11 @@ impl BrokerState {
                     time,
                     price: fill_price,
                     apply_slippage,
-                    qty: opened.quantity,
+                    // Subtract on the lot grid before computing percentages.
+                    // A binary remainder can truncate a half exit one lot short.
+                    qty: self
+                        .quantity_rules
+                        .remaining(filled, transition.close_quantity),
                     metadata: metadata.clone(),
                 },
                 fill_price,
@@ -385,6 +395,7 @@ impl BrokerState {
             if !preserve_pending_entry_exits {
                 // A strategy.order fill can activate a named exit in the
                 // same price path, just like a strategy.entry fill.
+                self.resolve_relative_exits(&id, bar_index, Some(key));
                 self.expand_entry_exits(&id);
             }
         }

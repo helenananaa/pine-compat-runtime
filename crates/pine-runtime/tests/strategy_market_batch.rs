@@ -668,3 +668,140 @@ if bar_index==0
         assert_eq!(s.orders[0].price, expected);
     }
 }
+
+#[test]
+fn order_reversal_reserves_percentages_of_the_grid_remainder() {
+    let s = run(
+        r#"//@version=6
+strategy("Reverse")
+if bar_index == 0
+    strategy.order("Seed", strategy.short, qty=0.1499)
+if bar_index == 1
+    strategy.order("Add", strategy.long, qty=0.3641)
+    strategy.exit("Half", "Add", profit=10, qty_percent=50)
+    strategy.exit("Rest", "Add", profit=25, loss=30, qty_percent=100)
+"#,
+        &[[100.; 4], [100.; 4], [101., 101.5, 101., 101.25]],
+    )
+    .strategy
+    .unwrap();
+    assert_eq!(s.trades.len(), 3);
+    assert_eq!(s.trades[0].qty, -0.1499);
+    assert_eq!(s.trades[1].qty, 0.1071);
+    assert_eq!(s.trades[2].qty, 0.1071);
+    assert_eq!(s.trades[1].exit_price, 101.1);
+    assert_eq!(s.trades[2].exit_price, 101.25);
+}
+
+#[test]
+fn order_reduction_waits_for_the_matching_open_before_arming_a_stop() {
+    let s = run(
+        r#"//@version=6
+strategy("Reduce and reverse")
+if bar_index == 0
+    strategy.order("Seed", strategy.short, qty=3)
+if bar_index == 1
+    strategy.order("Add", strategy.long, qty=2)
+    strategy.exit("Stop", "Add", loss=50)
+if bar_index == 2
+    strategy.order("Add", strategy.long, qty=4)
+"#,
+        &[
+            [100.; 4],
+            [100.; 4],
+            [101., 103., 99., 100.],
+            [98., 98., 97., 97.],
+        ],
+    )
+    .strategy
+    .unwrap();
+    assert_eq!(s.trades.len(), 3);
+    assert_eq!((s.trades[0].qty, s.trades[0].exit_price), (-2., 101.));
+    assert_eq!((s.trades[1].qty, s.trades[1].exit_price), (-1., 98.));
+    assert_eq!((s.trades[2].qty, s.trades[2].exit_price), (3., 97.5));
+}
+
+#[test]
+fn same_id_order_targets_survive_fifo_consumption_of_the_original_trade() {
+    let s = run(
+        r#"//@version=6
+strategy("Order lots")
+if bar_index == 0
+    strategy.order("A", strategy.short, qty=2)
+if bar_index == 1
+    strategy.order("A", strategy.short, qty=6)
+    strategy.exit("Half", "A", profit=50, qty_percent=50)
+    strategy.exit("Rest", "A", profit=300, loss=400)
+"#,
+        &[
+            [100.; 4],
+            [100.; 4],
+            [102., 102., 99., 99.],
+            [99., 99., 97., 97.],
+        ],
+    )
+    .strategy
+    .unwrap();
+    // The newer target closes two units of the old trade and one of the
+    // new one. The old target can still release its own single unit.
+    assert_eq!(
+        s.trades
+            .iter()
+            .map(|t| (t.entry_price, t.exit_price, t.qty))
+            .collect::<Vec<_>>(),
+        [
+            (100., 101.5, -2.),
+            (102., 101.5, -1.),
+            (102., 99.5, -1.),
+            (102., 99., -3.),
+            (102., 97., -1.)
+        ]
+    );
+}
+
+#[test]
+fn legacy_order_uses_the_nearer_profit_before_deferring_the_exit() {
+    let s = run(
+        r#"//@version=4
+strategy("Legacy order")
+if bar_index == 0
+    strategy.order("A", strategy.long, qty=1)
+    strategy.exit("Target", "A", profit=100, trail_points=50)
+"#,
+        &[[100.; 4], [101., 102., 101., 102.]],
+    )
+    .strategy
+    .unwrap();
+    assert_eq!(s.trades.len(), 1);
+    assert_eq!(s.trades[0].exit_price, 101.5);
+}
+
+#[test]
+fn reversing_market_order_reduces_oca_peer_by_the_full_fill() {
+    let s = run(
+        r#"//@version=6
+strategy("OCA on reversal")
+if bar_index == 0
+    strategy.order("Seed", strategy.short, qty=2)
+if bar_index == 1
+    strategy.order("A", strategy.long, qty=3, oca_name="g", oca_type=strategy.oca.reduce)
+    strategy.order("B", strategy.long, qty=2, limit=99, oca_name="g", oca_type=strategy.oca.reduce)
+    strategy.exit("Profit", "A", profit=100)
+"#,
+        &[
+            [100.; 4],
+            [100.; 4],
+            [100., 100., 98., 99.],
+            [100., 101., 100., 101.],
+        ],
+    )
+    .strategy
+    .unwrap();
+    assert_eq!(
+        s.orders
+            .iter()
+            .map(|o| (o.id.as_str(), o.qty))
+            .collect::<Vec<_>>(),
+        [("Seed", 2.), ("A", 3.), ("Profit", 1.)]
+    );
+}

@@ -453,9 +453,14 @@ Const bool `process_orders_on_close=true` fills eligible market
 `strategy.entry`, `strategy.order`, `strategy.close`, and `strategy.close_all`
 intents at the creation bar close after script statements, so script-visible
 state on that bar remains pre-fill while public trades and equity include the
-fill. `immediately=true` still fills during the close command. Const bool
-`calc_on_order_fills=true` re-executes strategy statements after a historical
-fill, refreshes live `strategy.*` state for that extra pass, resumes the
+fill. A historical closing pass settles its orders without another execution
+on that close. A single earlier market reversal can consume the position
+before a later full close for its old entry ID. A full close can free a
+pyramiding slot for an entry later in the same execution. A close carried
+from an earlier fill pass stays pending but cannot grant that slot by itself.
+See the [closing-order comparisons](NATIVE_CLOSE_PROCESSING_20261212.md).
+Const bool `calc_on_order_fills=true` re-executes strategy statements after a
+historical open or intrabar fill, refreshes live `strategy.*` state for that extra pass, resumes the
 current bar's remaining path from the fill mark rather than restarting at
 open, and can fill price-based entries placed on that pass on later ticks of
 the same bar. Series history, plots, and `ta.*` state are restored to the bar-start

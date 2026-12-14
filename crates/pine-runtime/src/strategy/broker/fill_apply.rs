@@ -396,7 +396,7 @@ impl BrokerState {
                 // A strategy.order fill can activate a named exit in the
                 // same price path, just like a strategy.entry fill.
                 self.resolve_relative_exits(&id, bar_index, Some(key));
-                self.expand_entry_exits(&id, false);
+                self.expand_entry_exits(&id, None);
             }
         }
 

@@ -680,7 +680,7 @@ impl BrokerState {
                 self.order_book
                     .apply_oca_after_fill(filled_key, transaction_qty);
                 self.resolve_deferred_relative_exits_for_entry(&entry_id, bar_index);
-                self.expand_entry_exits(&entry_id, false);
+                self.expand_entry_exits(&entry_id, None);
             } else {
                 self.order_book.exits_mut().clear_for_entry(&entry_id);
             }
@@ -719,7 +719,7 @@ impl BrokerState {
             self.order_book
                 .apply_oca_after_fill(filled_key, transaction_qty);
             self.resolve_deferred_relative_exits_for_entry(&entry_id, bar_index);
-            self.expand_entry_exits(&entry_id, false);
+            self.expand_entry_exits(&entry_id, None);
         } else {
             self.order_book.exits_mut().clear_for_entry(&entry_id);
         }
@@ -1041,7 +1041,7 @@ impl BrokerState {
             self.resolve_deferred_relative_exits_for_entry(&entry_id, bar_index);
             self.expand_entry_exits(
                 &entry_id,
-                !matches!(pending_entry.kind, PendingEntryKind::Market),
+                (!matches!(pending_entry.kind, PendingEntryKind::Market)).then_some(price),
             );
             effects
         } else {

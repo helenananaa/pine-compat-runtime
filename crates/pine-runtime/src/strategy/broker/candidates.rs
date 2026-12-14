@@ -233,14 +233,11 @@ impl BrokerState {
                     _ => None,
                 };
                 if stop.is_some_and(|price| exit_stop_marketable(direction, mark, price))
-                    || (pending.last_update_bar_index == bar_index
-                        && mark == leg.from.price
-                        && limit.is_some_and(|price| {
-                            exit_limit_marketable(direction, mark, price, verify)
-                        }))
+                    || limit
+                        .is_some_and(|price| exit_limit_marketable(direction, mark, price, verify))
                 {
                     candidates.push(exit_fill_candidate(
-                        pending, leg.index, mark, mark, generation,
+                        direction, pending, leg.index, mark, mark, generation,
                     ));
                     continue;
                 }
@@ -726,7 +723,16 @@ fn entry_leg_candidates(
                 });
             }
             if activated_bar_index.is_some_and(|activated| {
-                stop_limit_fill_bar_eligible(activated, bar_index, path_kind, pending.direction)
+                // If the limit is executable at the stop, activation without
+                // a fill means the open gapped past both prices. The limit
+                // is resting before the first leg for either direction.
+                entry_limit_marketable(direction, *stop_price, *limit_price, verify)
+                    || stop_limit_fill_bar_eligible(
+                        activated,
+                        bar_index,
+                        path_kind,
+                        pending.direction,
+                    )
             }) && entry_limit_marketable(direction, limit_extreme, *limit_price, verify)
                 && price_on_leg(leg, *limit_price)
             {
@@ -746,6 +752,7 @@ fn entry_leg_candidates(
 }
 
 fn exit_fill_candidate(
+    direction: TradeDirection,
     pending: &PendingExit,
     path_leg: u8,
     crossing_price: f64,
@@ -758,7 +765,21 @@ fn exit_fill_candidate(
         path_leg,
         crossing_price,
         fill_price_or_mark: fill_price,
-        creation_sequence: pending.key.0,
+        creation_sequence: match pending.quantity {
+            super::pending_exits::PendingExitQuantity::FullLot {
+                stop_sequence,
+                limit_sequence,
+                ..
+            } => {
+                if super::fills::pending_exit_is_limit_fill(&pending.trigger, direction, fill_price)
+                {
+                    limit_sequence
+                } else {
+                    stop_sequence
+                }
+            }
+            _ => pending.key.0,
+        },
         stable_order_key: pending.key,
         observed_generation: generation,
         origin: StrategyCommandOrigin::Exit,
@@ -809,6 +830,7 @@ fn exit_leg_candidates(
                 && let Some(crossing) = crossing_on_leg(leg, touch.exit_price)
             {
                 out.push(exit_fill_candidate(
+                    direction,
                     pending,
                     leg.index,
                     crossing,
@@ -850,7 +872,7 @@ fn exit_leg_candidates(
                 };
                 if hit && let Some(crossing) = crossing_on_leg(leg, stop_price) {
                     out.push(exit_fill_candidate(
-                        pending, leg.index, crossing, stop_price, generation,
+                        direction, pending, leg.index, crossing, stop_price, generation,
                     ));
                 }
                 let next_stop = match direction {
@@ -883,7 +905,7 @@ fn exit_leg_candidates(
             };
             if stop_touched && let Some(crossing) = crossing_on_leg(leg, *downside) {
                 out.push(exit_fill_candidate(
-                    pending, leg.index, crossing, *downside, generation,
+                    direction, pending, leg.index, crossing, *downside, generation,
                 ));
             }
             let limit_touched = match direction {
@@ -892,7 +914,7 @@ fn exit_leg_candidates(
             };
             if limit_touched && let Some(crossing) = crossing_on_leg(leg, *upside) {
                 out.push(exit_fill_candidate(
-                    pending, leg.index, crossing, *upside, generation,
+                    direction, pending, leg.index, crossing, *upside, generation,
                 ));
             }
         }
@@ -901,6 +923,7 @@ fn exit_leg_candidates(
                 && let Some(crossing) = crossing_on_leg(leg, touch.exit_price)
             {
                 out.push(exit_fill_candidate(
+                    direction,
                     pending,
                     leg.index,
                     crossing,
@@ -920,7 +943,7 @@ fn exit_gap_candidates(
     verify: f64,
     generation: u64,
 ) -> Vec<BrokerCandidate> {
-    let fill = || exit_fill_candidate(pending, 0, open, open, generation);
+    let fill = || exit_fill_candidate(direction, pending, 0, open, open, generation);
     match &pending.trigger {
         PendingExitTrigger::Inactive => Vec::new(),
         PendingExitTrigger::Stop(price) => exit_stop_marketable(direction, open, *price)
@@ -1001,7 +1024,7 @@ fn exit_gap_candidates(
     }
 }
 
-fn exit_stop_marketable(direction: TradeDirection, open: f64, price: f64) -> bool {
+pub(super) fn exit_stop_marketable(direction: TradeDirection, open: f64, price: f64) -> bool {
     match direction {
         TradeDirection::Long => open <= price,
         TradeDirection::Short => open >= price,

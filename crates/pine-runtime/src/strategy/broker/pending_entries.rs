@@ -383,6 +383,15 @@ impl PendingEntryBook {
                 index += 1;
             }
         }
+        // Marketable limits share the closing fill price. Visit the limit
+        // closest to that price first and keep submission order on ties.
+        eligible.sort_by(|a, b| {
+            let distance = |entry: &PendingEntry| match entry.kind {
+                PendingEntryKind::Limit { price } => (price - close).abs(),
+                _ => unreachable!(),
+            };
+            distance(a).total_cmp(&distance(b))
+        });
         eligible
     }
 

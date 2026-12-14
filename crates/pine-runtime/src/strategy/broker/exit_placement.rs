@@ -191,6 +191,18 @@ impl BrokerState {
         else {
             return;
         };
+        let by_lot = open_entry_position_size > 0.
+            && self.use_full_lot_exits(&id, &from_entry, &trigger, &quantity)
+            && self.needs_independent_exits(&id, &from_entry);
+        if !by_lot
+            && self
+                .order_book
+                .exits()
+                .find_by_identity(&id, &from_entry)
+                .is_some_and(|exit| matches!(exit.quantity, PendingExitQuantity::FullLot { .. }))
+        {
+            self.order_book.remove_exit_targets(&id, &from_entry);
+        }
         let previous = self
             .order_book
             .exits()
@@ -255,6 +267,10 @@ impl BrokerState {
             last_update_bar_index: bar_index,
             metadata,
         };
+        if by_lot {
+            self.place_full_lot_exits(&pending_exit);
+            return;
+        }
         let exit_id = pending_exit.id.clone();
         let exit_from = pending_exit.from_entry.clone();
         if inactive
@@ -325,7 +341,7 @@ impl BrokerState {
 
     // Rebind existing exit calls after a new entry fills, keeping trigger
     // priority and excluding older lots that already used this exit ID.
-    pub(super) fn expand_entry_exits(&mut self, entry: &str, rebind_price_order: bool) {
+    pub(super) fn expand_entry_exits(&mut self, entry: &str, entry_price: Option<f64>) {
         let mut all_remaining = self.position_size.abs();
         if !all_remaining.is_finite() || all_remaining == 0.0 {
             return;
@@ -337,6 +353,9 @@ impl BrokerState {
             .any(|exit| exit.from_entry.is_empty() || exit.from_entry == entry)
         {
             return;
+        }
+        if let Some(price) = entry_price {
+            self.attach_full_lot_exit(entry, price);
         }
         let mut named_remaining = self.exit_target_quantity(entry);
         for exit in self.order_book.exits_mut().iter_mut() {
@@ -364,7 +383,9 @@ impl BrokerState {
                 }
                 // A resting price order can be resized under the same ID.
                 // Market entries keep the quantities reserved at submission.
-                PendingExitQuantity::Full if exit.from_entry.is_empty() || rebind_price_order => {
+                PendingExitQuantity::Full
+                    if exit.from_entry.is_empty() || entry_price.is_some() =>
+                {
                     exit.reserved_quantity = *remaining
                 }
                 _ => {}

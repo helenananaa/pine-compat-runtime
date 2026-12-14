@@ -105,7 +105,7 @@ fn pending_exit_alert_kind(
     }
 }
 
-fn pending_exit_is_limit_fill(
+pub(super) fn pending_exit_is_limit_fill(
     trigger: &PendingExitTrigger,
     direction: TradeDirection,
     raw_exit_price: f64,
@@ -410,6 +410,7 @@ impl BrokerState {
         let exit_commission = self.exit_commission_for_fill(qty, exit_price);
         let exit_id = &pending_exit.id;
         let slices = match &mut pending_exit.quantity {
+            PendingExitQuantity::FullLot { slice, .. } => Some(std::slice::from_ref(slice)),
             PendingExitQuantity::PerTrade { sizes, queue, .. } => {
                 self.trade_ledger.order_exit_slices(*queue, sizes);
                 Some(sizes.as_slice())

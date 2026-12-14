@@ -53,6 +53,13 @@ pub(super) struct ExitSlice {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum PendingExitQuantity {
     Full,
+    // A named full exit attached to one source lot. The two sides of a
+    // bracket can be amended independently without losing queue priority.
+    FullLot {
+        slice: ExitSlice,
+        stop_sequence: u64,
+        limit_sequence: u64,
+    },
     Fixed(f64),
     PerTrade {
         request: ExitQuantityRequest,
@@ -380,6 +387,7 @@ impl PendingExitQuantity {
     pub(super) fn is_valid(&self) -> bool {
         match self {
             Self::Full => true,
+            Self::FullLot { slice, .. } => slice.qty > 0.,
             Self::Fixed(qty) => qty.is_finite() && *qty > 0.0,
             Self::PerTrade { sizes, .. } => sizes.iter().any(|slice| slice.qty > 0.0),
         }
@@ -452,7 +460,9 @@ impl PendingExit {
     // even when FIFO has already consumed the corresponding public trade.
     pub(super) fn fifo_lot_key(&self) -> Option<u64> {
         match self.quantity {
-            PendingExitQuantity::PerTrade { .. } => self.target_trade_key,
+            PendingExitQuantity::PerTrade { .. } | PendingExitQuantity::FullLot { .. } => {
+                self.target_trade_key
+            }
             _ => None,
         }
     }
@@ -658,6 +668,7 @@ impl PendingExitBook {
             let current = exit.reserved_quantity;
             let next = match exit.quantity {
                 PendingExitQuantity::Full => current + available,
+                PendingExitQuantity::FullLot { slice, .. } => slice.qty.min(current + available),
                 PendingExitQuantity::Fixed(qty) => rules.reduction(qty, current + available),
                 PendingExitQuantity::PerTrade { ref sizes, .. } => rules.reduction(
                     sizes.iter().map(|slice| slice.qty).sum(),

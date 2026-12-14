@@ -327,7 +327,16 @@ impl<'a> HistoricalRuntime<'a> {
         if let Some(when_expr) = call_arg_expr(args, 10, "when") {
             match self.eval_expr(when_expr)? {
                 PineValue::Bool(true) => {}
-                _ => return Ok(PineValue::Void),
+                _ => {
+                    // Legacy when gates order placement. Series arguments still
+                    // advance on every call, including disabled loop iterations.
+                    for arg in args {
+                        if !std::ptr::eq(&arg.value, when_expr) {
+                            self.eval_expr(&arg.value)?;
+                        }
+                    }
+                    return Ok(PineValue::Void);
+                }
             }
         }
         let Some(id_expr) = call_arg_expr(args, 0, "id") else {
@@ -393,17 +402,14 @@ impl<'a> HistoricalRuntime<'a> {
         };
         let limit = self.eval_optional_order_price(limit_expr)?;
         let stop = self.eval_optional_order_price(stop_expr)?;
-        // A stop already reached at submission leaves a resting limit.
-        // Use the fill mark on recalculation, before the bar has closed.
-        let stop = self.entry_stop_trigger(is_long, stop).filter(|&trigger| {
-            let mark = self.strategy_mark_price().unwrap_or(bar.close);
-            limit.is_none()
-                || if is_long {
-                    mark < trigger
-                } else {
-                    mark > trigger
-                }
-        });
+        let stop = self.entry_stop_trigger(is_long, stop);
+        // Keep both legs until an observed price actually triggers the
+        // stop. Round a buy limit down and a sell limit up on the order grid.
+        let limit = if stop.is_some() {
+            limit.map(|price| self.strategy_broker.snap_order_price(price, !is_long))
+        } else {
+            limit
+        };
         let qty = if let Some(qty) = explicit_qty {
             qty
         } else {

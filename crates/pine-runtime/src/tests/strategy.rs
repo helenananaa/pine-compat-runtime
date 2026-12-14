@@ -15367,13 +15367,13 @@ fn strategy_fill_path_order_oca_cancel_does_not_fill_stale_peer() {
 }
 
 #[test]
-fn marketable_stop_at_submission_leaves_a_directionally_rounded_limit() {
+fn stop_limit_uses_both_legs_and_directional_rounding_across_gaps() {
     for (side, signal, next, expected) in [
         ("long", 14.83, bar_ohlc(14.99, 15.39, 14., 14.52), 14.97),
         ("short", 8.78, bar_ohlc(8.68, 10.78, 8.54, 10.68), 8.70),
-        // A gap back across an already satisfied stop must not disarm it.
-        ("long", 100., bar_ohlc(97., 98., 96., 97.), 97.),
-        ("short", 100., bar_ohlc(103., 104., 102., 103.), 103.),
+        // A gap back past the stop must wait for the actual trigger.
+        ("long", 100., bar_ohlc(97., 100., 96., 97.), 99.),
+        ("short", 100., bar_ohlc(103., 104., 100., 103.), 101.),
     ] {
         let source = SourceFile::new(
             "resting.pine",
@@ -15393,6 +15393,130 @@ if bar_index == 0
         assert_eq!(strategy.orders.len(), 1);
         assert_eq!(strategy.orders[0].bar_index, 1);
         assert!((strategy.orders[0].price - expected).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn legacy_disabled_entry_still_evaluates_history_arguments() {
+    let strategy = run_fill_path_fixture(
+        "entry_when.pine",
+        r#"//@version=5
+strategy("eager")
+strategy.entry("E", strategy.long, qty=ta.valuewhen(bar_index == 0, close, 0), limit=ta.valuewhen(bar_index == 0, low, 0), when=bar_index == 1)
+"#,
+        &[bar(8.), bar(10.), bar_ohlc(10., 11., 7., 9.)],
+    );
+    assert_eq!(strategy.orders.len(), 1);
+    assert_eq!(strategy.orders[0].bar_index, 2);
+    assert_eq!((strategy.orders[0].qty, strategy.orders[0].price), (8., 8.));
+}
+
+#[test]
+fn close_limits_use_distance_then_submission_order() {
+    for (direction, offset) in [("long", 1), ("short", -1)] {
+        let strategy = run_fill_path_fixture(
+            "close_limits.pine",
+            &format!(
+                r#"//@version=5
+strategy("close limits",process_orders_on_close=true,pyramiding=4)
+if bar_index==0
+    strategy.entry("A",strategy.{direction},qty=1,limit=close+3*{offset})
+    strategy.entry("B",strategy.{direction},qty=1,limit=close+1*{offset})
+    strategy.entry("C",strategy.{direction},qty=1,limit=close+2*{offset})
+    strategy.entry("D",strategy.{direction},qty=1,limit=close+1*{offset})
+"#
+            ),
+            &[bar(10.), bar(10.)],
+        );
+        assert_eq!(fill_path_order_ids(&strategy), vec!["B", "D", "C", "A"]);
+        assert!(
+            strategy
+                .orders
+                .iter()
+                .all(|o| o.price == 10. && o.bar_index == 0)
+        );
+    }
+}
+
+#[test]
+fn attached_exit_uses_the_entry_mark_when_its_limit_was_passed() {
+    let strategy = run_fill_path_fixture(
+        "attached_limit.pine",
+        r#"//@version=5
+strategy("attached limit",pyramiding=3)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1,limit=10)
+    strategy.exit("X","A",limit=9)
+"#,
+        &[bar(12.), bar_ohlc(12., 13., 8., 11.)],
+    );
+    assert_eq!(strategy.trades.len(), 1);
+    assert_eq!(
+        (
+            strategy.trades[0].entry_price,
+            strategy.trades[0].exit_price
+        ),
+        (10., 10.)
+    );
+}
+
+#[test]
+fn repeated_entry_at_close_extends_a_marketable_limit_but_not_a_triggered_stop() {
+    for (leg, closed, remaining) in [
+        ("limit=1", vec![1., 2., 8., 4., 16.], 0.),
+        ("stop=25", vec![1., 2., 8., 4., 4.], 12.),
+    ] {
+        let strategy = run_fill_path_fixture(
+            "repeat.pine",
+            &format!(
+                r#"//@version=5
+strategy("repeat",pyramiding=10,process_orders_on_close=true)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1,limit=19)
+    strategy.entry("B",strategy.long,qty=2,limit=20)
+if bar_index==1
+    strategy.entry("A",strategy.long,qty=4,limit=22)
+    strategy.entry("B",strategy.long,qty=8,limit=21)
+    strategy.entry("C",strategy.long,qty=16,limit=23)
+    strategy.exit("X","A",{leg})
+    strategy.exit("X","B",{leg})
+    strategy.exit("X","C",{leg})
+"#
+            ),
+            &[bar(10.), bar(12.)],
+        );
+        assert_eq!(
+            strategy.trades.iter().map(|t| t.qty).collect::<Vec<_>>(),
+            closed
+        );
+        assert_eq!(strategy.position.last().unwrap().size, remaining);
+    }
+}
+
+#[test]
+fn repricing_one_bracket_leg_preserves_the_other_legs_fifo_priority() {
+    for (price, sizes) in [(8., vec![4., 2., 1.]), (14., vec![1., 2., 1., 2., 1.])] {
+        let strategy = run_fill_path_fixture(
+            "brackets.pine",
+            r#"//@version=5
+strategy("brackets",pyramiding=4,process_orders_on_close=true)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1,limit=21)
+    strategy.entry("B",strategy.long,qty=2,limit=20)
+    strategy.entry("C",strategy.long,qty=4,limit=19)
+if bar_index<=1
+    target=bar_index==0 ? 15 : 13
+    strategy.exit("X","A",stop=9,limit=target)
+    strategy.exit("X","B",stop=9,limit=target)
+    strategy.exit("X","C",stop=9,limit=target)
+"#,
+            &[bar(10.), bar(10.), bar(price)],
+        );
+        assert_eq!(
+            strategy.trades.iter().map(|t| t.qty).collect::<Vec<_>>(),
+            sizes
+        );
+        assert_eq!(strategy.position.last().unwrap().size, 0.);
     }
 }
 

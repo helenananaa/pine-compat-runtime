@@ -22,6 +22,7 @@ mod exits;
 mod fill_apply;
 mod fill_transition;
 mod fills;
+mod full_lot_exits;
 mod ledger;
 mod loss_limit_brackets;
 mod loss_profit_brackets;

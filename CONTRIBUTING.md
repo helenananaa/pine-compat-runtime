@@ -65,6 +65,36 @@ maturin develop --manifest-path crates/pine-python/Cargo.toml
 python -m pytest python/tests
 ```
 
+### Corpus differential runs
+
+Runtime or semantic changes that can alter script results should also be
+checked against a local script corpus. `scripts/corpus_diff.py` runs every
+`*.pine` file in a directory with one CLI build and compares two such runs.
+The corpus stays outside the repository; never commit third-party sources.
+
+```bash
+cargo build --locked --release -p pine-cli
+python scripts/corpus_diff.py run --sources <corpus-dir> --bars <bars.csv> \
+  --cli target/release/pine-compat --out <runs>/main-<sha> --label "main <sha>"
+# Build the branch, then run it into its own new directory.
+python scripts/corpus_diff.py compare <runs>/main-<sha> <runs>/branch-<sha> \
+  --markdown diff.md --json diff.json --fail-on-regression
+```
+
+`run` copies the CLI and bars into the new output directory and stores
+receipts, a digest per output section and the gzip-compressed full output of
+each executed script. `compare` reports status transitions, regressions (newly
+rejected sources, lost passes, new timeouts or invalid output), output changes
+with the first differing JSON path, and diagnostics-only changes. Numeric
+changes within a relative `--float-tolerance` (default `1e-9`) are counted
+separately rather than hidden; pass `0` to compare exactly. Parallel run
+timings are noisy, so each slowdown candidate is retimed sequentially with both
+saved CLIs before it is reported; run `compare` on the machine that holds the
+runs and the corpus. Pass `--ignore strategy.diagnostics` to leave broker
+diagnostics out of the output comparison. A changed output is not necessarily
+a regression: explain each one in the pull request. A run is a default-input
+smoke workload over the supplied bars, not evidence of Pine equivalence.
+
 ## Module Ownership
 
 New code should go to the crate and module that owns the behavior:

@@ -325,7 +325,7 @@ impl BrokerState {
 
     // Rebind existing exit calls after a new entry fills, keeping trigger
     // priority and excluding older lots that already used this exit ID.
-    pub(super) fn expand_entry_exits(&mut self, entry: &str) {
+    pub(super) fn expand_entry_exits(&mut self, entry: &str, rebind_price_order: bool) {
         let mut all_remaining = self.position_size.abs();
         if !all_remaining.is_finite() || all_remaining == 0.0 {
             return;
@@ -362,9 +362,11 @@ impl BrokerState {
                     exit.reserved_quantity =
                         remaining.min(sizes.iter().map(|slice| slice.qty).sum());
                 }
-                // A full exit follows the filled size, including a pending
-                // entry repriced or resized under the same ID.
-                PendingExitQuantity::Full => exit.reserved_quantity = *remaining,
+                // A resting price order can be resized under the same ID.
+                // Market entries keep the quantities reserved at submission.
+                PendingExitQuantity::Full if exit.from_entry.is_empty() || rebind_price_order => {
+                    exit.reserved_quantity = *remaining
+                }
                 _ => {}
             }
             *remaining = self

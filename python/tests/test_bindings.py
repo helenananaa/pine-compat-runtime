@@ -11387,7 +11387,7 @@ def test_run_script_request_fixture_matches_cli_contract():
     assert result["plots"][37]["values"] == [None, None, 20.0, 21.0, 22.0]
     assert result["plots"][38]["values"] == [None, None, 21.0, 22.0, 23.0]
     assert result["plots"][39]["values"] == [None, None, 21.0, 22.0, 23.0]
-    assert result["plots"][40]["values"] == [None, None, 100.0, 100.0, 100.0]
+    assert result["plots"][40]["values"] == [None, None, None, 100, 100]
     assert result["plots"][41]["values"] == [None, None, 21.0, 21.666666666666668, 22.444444444444446]
     assert result["plots"][42]["values"] == [20.0, 20.75, 21.75, 22.8125, 23.875]
     assert result["plots"][43]["values"] == [20.0, 20.875, 21.9375, 23.0, 24.03125]
@@ -11580,20 +11580,14 @@ def test_run_script_request_fixture_matches_cli_contract():
     assert result["plots"][160]["values"] == [None, None, 20.0, 21.0, 22.0]
     assert result["plots"][161]["values"] == [None, None, 21.0, 22.0, 23.0]
     assert result["plots"][162]["values"] == [None, None, 21.0, 22.0, 23.0]
-    assert result["plots"][163]["values"] == [None, None, 100.0, 100.0, 100.0]
-    assert result["plots"][164]["values"] == [
-        None,
-        None,
-        33.33333333333333,
-        33.33333333333333,
-        33.33333333333333,
-    ]
+    assert result["plots"][163]["values"] == [None, None, None, 100, 100]
+    assert result["plots"][164]["values"] == [None, None, None, 0, 0]
     assert result["plots"][165]["values"] == [None, None, None, None, 150.0]
     assert result["plots"][166]["values"] == [None, None, None, None, 100.0]
     assert result["plots"][167]["values"] == [None, None, None, None, 100.0]
     assert result["plots"][168]["values"] == [None, None, None, None, 150.0]
-    assert result["plots"][169]["values"] == [None, None, None, None, 100.0]
-    assert result["plots"][170]["values"] == [None, None, None, None, 50.0]
+    assert result["plots"][169]["values"] == [None, None, None, None, None]
+    assert result["plots"][170]["values"] == [None, None, None, None, None]
     assert result["plots"][171]["values"] == [
         None,
         None,

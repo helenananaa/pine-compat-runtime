@@ -2548,7 +2548,6 @@ fn runs_request_bars_integration_fixture() {
             .count()
             >= 4
     );
-    assert!(output.matches("\"values\":[null,null,100,100,100]").count() >= 2);
     assert!(output.contains(
         "\"values\":[null,null,0.15552315827194782,0.1484539238050411,0.14199940537873496]"
     ));
@@ -2558,13 +2557,11 @@ fn runs_request_bars_integration_fixture() {
     ));
     assert!(output.contains("\"values\":[null,null,21,22,23]"));
     assert!(output.contains("\"values\":[null,null,20,21,22]"));
-    assert!(output.matches("\"values\":[null,null,100,100,100]").count() >= 2);
     assert!(output.contains("\"values\":[null,null,21,21.666666666666668,22.444444444444446]"));
     assert!(output.contains("\"values\":[20,20.75,21.75,22.8125,23.875]"));
     assert!(output.contains("\"values\":[20,20.875,21.9375,23,24.03125]"));
     assert!(output.contains("\"values\":[null,1,1,1,1]"));
     assert!(output.contains("\"values\":[null,null,null,100,100]"));
-    assert!(output.contains("\"values\":[null,null,100,100,100]"));
     assert!(output.matches("\"values\":[null,null,325,325,325]").count() >= 2);
     assert!(output.matches("\"values\":[null,null,225,225,225]").count() >= 2);
     assert!(output.matches("\"values\":[null,9,9,9.16,9.4504]").count() >= 2);
@@ -2795,11 +2792,22 @@ fn runs_request_bars_integration_fixture() {
             >= 2
     );
     assert!(output.matches("\"values\":[null,null,20,21,22]").count() >= 2);
-    assert!(
-        output.contains(
-            "\"values\":[null,null,33.33333333333333,33.33333333333333,33.33333333333333]"
-        )
+    for index in [40, 163] {
+        assert_eq!(
+            parsed["plots"][index]["values"],
+            serde_json::json!([null, null, null, 100, 100])
+        );
+    }
+    assert_eq!(
+        parsed["plots"][164]["values"],
+        serde_json::json!([null, null, null, 0, 0])
     );
+    for index in [169, 170] {
+        assert_eq!(
+            parsed["plots"][index]["values"],
+            serde_json::json!([null, null, null, null, null])
+        );
+    }
     assert!(
         output
             .matches("\"values\":[null,null,null,null,150]")

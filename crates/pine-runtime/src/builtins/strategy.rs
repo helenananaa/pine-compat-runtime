@@ -393,7 +393,17 @@ impl<'a> HistoricalRuntime<'a> {
         };
         let limit = self.eval_optional_order_price(limit_expr)?;
         let stop = self.eval_optional_order_price(stop_expr)?;
-        let stop = self.entry_stop_trigger(is_long, stop);
+        // A stop already reached at submission leaves a resting limit.
+        // Use the fill mark on recalculation, before the bar has closed.
+        let stop = self.entry_stop_trigger(is_long, stop).filter(|&trigger| {
+            let mark = self.strategy_mark_price().unwrap_or(bar.close);
+            limit.is_none()
+                || if is_long {
+                    mark < trigger
+                } else {
+                    mark > trigger
+                }
+        });
         let qty = if let Some(qty) = explicit_qty {
             qty
         } else {

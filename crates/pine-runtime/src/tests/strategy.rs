@@ -15367,6 +15367,36 @@ fn strategy_fill_path_order_oca_cancel_does_not_fill_stale_peer() {
 }
 
 #[test]
+fn marketable_stop_at_submission_leaves_a_directionally_rounded_limit() {
+    for (side, signal, next, expected) in [
+        ("long", 14.83, bar_ohlc(14.99, 15.39, 14., 14.52), 14.97),
+        ("short", 8.78, bar_ohlc(8.68, 10.78, 8.54, 10.68), 8.70),
+        // A gap back across an already satisfied stop must not disarm it.
+        ("long", 100., bar_ohlc(97., 98., 96., 97.), 97.),
+        ("short", 100., bar_ohlc(103., 104., 102., 103.), 103.),
+    ] {
+        let source = SourceFile::new(
+            "resting.pine",
+            format!(
+                r#"//@version=5
+strategy("resting")
+if bar_index == 0
+    strategy.entry("E", strategy.{side}, qty=1, stop=close*{stop}, limit=close*{limit})
+"#,
+                stop = if side == "long" { 0.99 } else { 1.01 },
+                limit = if side == "long" { 1.01 } else { 0.99 }
+            ),
+        );
+        let analysis = analyze_source(&source);
+        let result = run_historical(&analysis.hir.unwrap(), &[bar(signal), next]).unwrap();
+        let strategy = result.strategy.unwrap();
+        assert_eq!(strategy.orders.len(), 1);
+        assert_eq!(strategy.orders[0].bar_index, 1);
+        assert!((strategy.orders[0].price - expected).abs() < 1e-9);
+    }
+}
+
+#[test]
 fn strategy_fill_path_stop_limit_long_fills_same_bar_after_high_first_activation() {
     let strategy = run_fill_path_fixture(
         "strategy_fill_path_stop_limit_long.pine",

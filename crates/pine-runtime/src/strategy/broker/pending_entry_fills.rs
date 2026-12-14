@@ -374,7 +374,9 @@ impl BrokerState {
             self.redistribute_exit_quantity(id);
         }
         if self.position_size == 0.0 {
-            self.order_book.exits_mut().retain_for_pending_entries(&ids);
+            // Stop cover only identifies orders whose size changed. Other
+            // working entries can also own exits across a return to flat.
+            self.order_book.retain_exits_for_pending_entries(None, &[]);
         } else if self.close_entries_rule == pine_ir::StrategyCloseEntriesRule::Any
             && !self.has_open_position_for_entry(&pending.from_entry)
         {

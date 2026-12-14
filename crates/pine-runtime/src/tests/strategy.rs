@@ -12486,6 +12486,97 @@ plot(strategy.equity)
 }
 
 #[test]
+fn pending_limit_exit_survives_unrelated_flattening_and_same_id_updates() {
+    // L is repriced after S closes. Only an existing L can own XL at submission.
+    for (working, cancel, immediate) in [
+        (true, "", true),
+        (false, "", false),
+        (true, "strategy.cancel(\"L\")", true),
+        (true, "strategy.cancel(\"XL\")", false),
+    ] {
+        let source = SourceFile::new(
+            "pending-exit.pine",
+            format!(
+                r#"//@version=5
+strategy("pending exit", initial_capital=100000, backtest_fill_limits_assumption=2)
+if bar_index == 0 and {working}
+    strategy.entry("L", strategy.long, qty=1, limit=9.99)
+if bar_index == 1
+    strategy.entry("S", strategy.short, qty=1, limit=749)
+if bar_index == 2
+    strategy.exit("XL", "L", stop=734.02, limit=763.98)
+    strategy.exit("XS", "S", stop=690.84, limit=734.02)
+if bar_index == 3
+    {cancel}
+    strategy.entry("L", strategy.long, qty=2, limit=660.63)
+if bar_index == 4
+    strategy.exit("XL", "L", stop=685.4661, limit=673.8426)
+"#
+            ),
+        );
+        let analysis = analyze_source(&source);
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        let bars = [
+            bar(660.),
+            bar(685.02),
+            bar_ohlc(685.65, 784.76, 684., 775.51),
+            bar_ohlc(775.51, 805.31, 757.1, 783.01),
+            bar_ohlc(678.05, 692.39, 637.65, 684.66),
+            bar_ohlc(684.7, 740.31, 671., 729.29),
+        ];
+        let result = run_historical(&analysis.hir.unwrap(), &bars).unwrap();
+        let strategy = result.strategy.unwrap();
+        assert!(
+            strategy.diagnostics.is_empty(),
+            "{:?}",
+            strategy.diagnostics
+        );
+        assert_eq!(strategy.trades.len(), 2);
+        assert_eq!(strategy.trades[0].exit_id, "XS");
+        let trade = &strategy.trades[1];
+        assert_eq!(trade.entry_bar_index, 4);
+        assert_eq!(trade.entry_price, 660.63);
+        assert_eq!(trade.qty, 2.);
+        assert_eq!(trade.exit_id, "XL");
+        assert_eq!(trade.exit_bar_index, if immediate { 4 } else { 5 });
+        assert!((trade.exit_price - if immediate { 660.61 } else { 684.7 }).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn verified_limits_move_the_path_cursor_without_repricing_the_entry() {
+    for (direction, sign) in [("long", 1.), ("short", -1.)] {
+        let source = SourceFile::new(
+            "verified-mark.pine",
+            format!(
+                r#"//@version=5
+strategy("verified mark", backtest_fill_limits_assumption=2)
+if bar_index == 0
+    strategy.entry("E", strategy.{direction}, qty=1, limit=100)
+    strategy.exit("X", "E", stop={stop})
+"#,
+                stop = 100. + 10. * sign
+            ),
+        );
+        let analysis = analyze_source(&source);
+        let open = 100. + sign;
+        let result = run_historical(
+            &analysis.hir.unwrap(),
+            &[bar(open), bar_ohlc(open, 103., 97., 100.)],
+        )
+        .unwrap();
+        let trades = result.strategy.unwrap().trades;
+        assert_eq!(trades.len(), 1);
+        assert_eq!(trades[0].entry_price, 100.);
+        assert!((trades[0].exit_price - (100. - sign * 0.02)).abs() < 1e-9);
+    }
+}
+
+#[test]
 fn strategy_limit_verification_delays_limit_entry_until_price_moves_past_limit() {
     let source = SourceFile::new(
         "strategy.pine",

@@ -3899,6 +3899,32 @@ fn pending_market_entry_allows_attached_stop_exit_without_public_fill() {
 }
 
 #[test]
+fn renewed_exit_gets_fresh_priority_only_after_entry_cancellation() {
+    let mut broker = BrokerState::new(100_000.);
+    broker.place_pending_limit_long_entry("L".into(), 1., 90., 0);
+    broker.place_exit_stop("X".into(), "L".into(), 80., 0);
+    let original = broker.pending_exit_by_identity("X", "L").unwrap().key;
+    broker.place_pending_limit_long_entry("L".into(), 1., 91., 1);
+    broker.place_exit_stop("X".into(), "L".into(), 81., 1);
+    assert_eq!(
+        broker.pending_exit_by_identity("X", "L").unwrap().key,
+        original
+    );
+
+    broker.cancel_pending_order("L");
+    broker.place_pending_limit_long_entry("L".into(), 1., 91., 2);
+    let entry = broker.order_book.entries().find_by_id("L").unwrap().key;
+    // Reusing the ID keeps the attachment until the exit is resubmitted.
+    assert_eq!(
+        broker.pending_exit_by_identity("X", "L").unwrap().key,
+        original
+    );
+    broker.place_exit_stop("X".into(), "L".into(), 81., 2);
+    assert!(broker.pending_exit_by_identity("X", "L").unwrap().key.0 > entry.0);
+    assert_eq!(pending_exit_count(&broker), 1);
+}
+
+#[test]
 fn pending_market_entry_attachment_uses_pending_quantity_for_reservations() {
     let mut broker = BrokerState::new(100_000.0);
 

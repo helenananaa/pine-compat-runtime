@@ -643,29 +643,23 @@ fn entry_leg_candidates(
     let low = leg.from.price.min(leg.to.price);
     let mut out = Vec::new();
     match (pending.direction, &pending.kind) {
-        (PendingEntryDirection::Long, PendingEntryKind::Limit { price })
-            if low <= *price - verify && price_on_leg(leg, *price) =>
-        {
-            out.push(entry_fill_candidate(
-                pending,
-                BrokerCandidatePhase::PathLeg,
-                leg.index,
-                *price,
-                *price,
-                generation,
-            ));
-        }
-        (PendingEntryDirection::Short, PendingEntryKind::Limit { price })
-            if high >= *price + verify && price_on_leg(leg, *price) =>
-        {
-            out.push(entry_fill_candidate(
-                pending,
-                BrokerCandidatePhase::PathLeg,
-                leg.index,
-                *price,
-                *price,
-                generation,
-            ));
+        (direction, PendingEntryKind::Limit { price }) => {
+            // Executing the order consumes the path through verification,
+            // while its own fill is still booked at the requested limit.
+            let crossing = match direction {
+                PendingEntryDirection::Long => *price - verify,
+                PendingEntryDirection::Short => *price + verify,
+            };
+            if price_on_leg(leg, crossing) {
+                out.push(entry_fill_candidate(
+                    pending,
+                    BrokerCandidatePhase::PathLeg,
+                    leg.index,
+                    crossing,
+                    *price,
+                    generation,
+                ));
+            }
         }
         (PendingEntryDirection::Long, PendingEntryKind::Stop { price })
             if high >= *price && price_on_leg(leg, *price) =>

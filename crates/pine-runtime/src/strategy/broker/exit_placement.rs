@@ -195,7 +195,20 @@ impl BrokerState {
             .order_book
             .exits()
             .find_by_identity_and_key(&id, &from_entry, None);
-        let prior_size = previous.map_or(0.0, |exit| exit.reserved_quantity);
+        // An amended entry keeps its key. After cancellation and a new
+        // submission under the same name, a renewed exit belongs in the
+        // new queue, even if its prices and quantity happen to be identical.
+        let prior_size = if open_entry_position_size == 0.0
+            && let Some(exit) = previous
+            && let Some(entry) = self.order_book.entries().find_by_id(&from_entry)
+            && entry.key.0 > exit.key.0
+        {
+            self.order_book
+                .remove_exit_by_identity_and_key(&id, &from_entry, None);
+            0.0
+        } else {
+            previous.map_or(0.0, |exit| exit.reserved_quantity)
+        };
         // A quantity applies to each matching trade. Preserve the slices
         // even when FIFO later routes more than one to the oldest lot.
         let (quantity, requested) =
@@ -349,9 +362,9 @@ impl BrokerState {
                     exit.reserved_quantity =
                         remaining.min(sizes.iter().map(|slice| slice.qty).sum());
                 }
-                PendingExitQuantity::Full if exit.from_entry.is_empty() => {
-                    exit.reserved_quantity = *remaining
-                }
+                // A full exit follows the filled size, including a pending
+                // entry repriced or resized under the same ID.
+                PendingExitQuantity::Full => exit.reserved_quantity = *remaining,
                 _ => {}
             }
             *remaining = self

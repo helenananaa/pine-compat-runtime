@@ -2,9 +2,9 @@ use super::{
     BrokerState, StrategyExitMetadata,
     ledger::TradeDirection,
     pending_exits::{
-        DeferredRelativeExit, DeferredRelativeExitTrigger, ExitQuantityRequest, PendingExit,
-        PendingExitTrigger, PendingTrailingActivation, PendingTrailingExit, PendingTrailingSpec,
-        PendingTrailingState,
+        DeferredRelativeExit, DeferredRelativeExitTrigger, ExitQuantityRequest, ExitSlice,
+        PendingExit, PendingExitQuantity, PendingExitTrigger, PendingTrailingActivation,
+        PendingTrailingExit, PendingTrailingSpec, PendingTrailingState,
     },
     types::{InternalOrderKey, OcaMember},
 };
@@ -22,7 +22,41 @@ pub(crate) struct CombinedExitSpec {
     pub(crate) compare_relative: bool,
 }
 
+// The tolerance applies to the activation price measured in chart ticks.
+// Preserve the order of the native grid operations. At the boundary, the
+// same distance (e.g. 20.0001 ticks) rounds differently across entry prices.
+fn zero_offset_activation_ticks(entry: f64, sign: f64, ticks: f64, mintick: f64) -> f64 {
+    let entry_ticks = entry / mintick;
+    let grid_entry = entry_ticks.round();
+    if ticks < 0.0 || !entry_ticks.is_finite() || (entry_ticks - grid_entry).abs() > 1e-8 {
+        return ticks;
+    }
+    let price = grid_entry * mintick + sign * (ticks * mintick);
+    let level = price / mintick;
+    if (level - level.round()).abs() <= 1e-4 {
+        ticks.round()
+    } else {
+        ticks
+    }
+}
+
+pub(super) enum CombinedExitTarget {
+    Trade(u64),
+    OrderLot(u64),
+}
+
 impl BrokerState {
+    pub(crate) fn supports_per_entry_ticks(&self) -> bool {
+        self.pyramiding_limit > 1 && self.current_exit_oca_name().is_none()
+    }
+
+    pub(crate) fn has_pending_generic_order(&self, entry: &str) -> bool {
+        self.order_book
+            .entries()
+            .find_by_id(entry)
+            .is_some_and(|order| !order.enforce_pyramiding)
+    }
+
     pub(crate) fn place_combined_exit(
         &mut self,
         id: String,
@@ -32,58 +66,76 @@ impl BrokerState {
         bar_index: usize,
         metadata: StrategyExitMetadata,
     ) {
-        if from_entry.is_empty() {
-            let targets = (0..self.trade_ledger.open_count())
-                .filter_map(|i| self.trade_ledger.open_at(i).map(|trade| trade.key))
-                .collect::<Vec<_>>();
-            for key in targets {
-                self.place_combined_exit_for_trade(
-                    id.clone(),
-                    key,
-                    spec,
-                    quantity,
-                    bar_index,
-                    metadata.clone(),
-                );
+        if self
+            .order_book
+            .exits()
+            .find_by_identity_and_key(&id, &from_entry, None)
+            .is_some_and(|exit| exit.trigger == PendingExitTrigger::Inactive)
+        {
+            self.order_book
+                .remove_exit_by_identity_and_key(&id, &from_entry, None);
+        }
+        let all = from_entry.is_empty();
+        let order = !all && self.has_pending_generic_order(&from_entry);
+        let per_entry = !all
+            && !order
+            && self.supports_per_entry_ticks()
+            && quantity != ExitQuantityRequest::Full
+            && spec.limit.is_none()
+            && spec.stop.is_none()
+            && spec.trail_offset.is_none()
+            && (spec.profit.is_some() != spec.loss.is_some());
+        if per_entry {
+            if !self.has_exit_target(&from_entry) {
+                return;
             }
             self.order_book
-                .exits_mut()
-                .replace_all_entry_deferred_relative(DeferredRelativeExit {
-                    id,
-                    from_entry,
-                    trigger: DeferredRelativeExitTrigger::Combined(spec),
-                    quantity,
-                    last_update_bar_index: bar_index,
-                    metadata,
-                });
-        } else if self.first_open_entry_price_for_entry(&from_entry).is_some() {
-            let targets = (0..self.trade_ledger.open_count())
-                .filter_map(|i| self.trade_ledger.open_at(i))
-                .filter(|trade| trade.id == from_entry)
-                .map(|trade| trade.key)
-                .collect::<Vec<_>>();
-            for key in targets {
-                self.place_combined_exit_for_trade(
-                    id.clone(),
-                    key,
-                    spec,
-                    quantity,
-                    bar_index,
-                    metadata.clone(),
-                );
-            }
-        } else if self
-            .order_book
-            .entries()
-            .quantity_for_id(&from_entry)
-            .is_some()
-        {
+                .remove_exit_by_identity_and_key(&id, &from_entry, None);
+        } else if self.order_book.exits().has_per_entry_exit(&id, &from_entry) {
+            self.order_book.remove_exit_targets(&id, &from_entry);
+        }
+        let targets = (0..self.trade_ledger.open_count())
+            .filter_map(|i| self.trade_ledger.open_at(i))
+            .filter(|trade| all || trade.id == from_entry)
+            .map(|trade| trade.key)
+            .collect::<Vec<_>>();
+        // An order can add another lot under an already open ID. Arm both
+        // the current lots and the as-yet unpriced fill of that order.
+        let defer = all
+            || per_entry
+            || order
+            || (targets.is_empty()
+                && self
+                    .order_book
+                    .entries()
+                    .quantity_for_id(&from_entry)
+                    .is_some());
+        for key in targets {
+            let target = if order || per_entry {
+                CombinedExitTarget::OrderLot(key)
+            } else {
+                CombinedExitTarget::Trade(key)
+            };
+            self.place_combined_exit_for_trade(
+                id.clone(),
+                target,
+                spec,
+                quantity,
+                bar_index,
+                metadata.clone(),
+            );
+        }
+        if defer {
             self.order_book
                 .exits_mut()
                 .replace_or_append_deferred_relative(DeferredRelativeExit {
                     id,
                     from_entry,
-                    trigger: DeferredRelativeExitTrigger::Combined(spec),
+                    trigger: if per_entry {
+                        DeferredRelativeExitTrigger::PerEntry(spec)
+                    } else {
+                        DeferredRelativeExitTrigger::Combined(spec)
+                    },
                     quantity,
                     last_update_bar_index: bar_index,
                     metadata,
@@ -94,12 +146,15 @@ impl BrokerState {
     pub(super) fn place_combined_exit_for_trade(
         &mut self,
         id: String,
-        key: u64,
+        target: CombinedExitTarget,
         spec: CombinedExitSpec,
         quantity: ExitQuantityRequest,
         bar_index: usize,
         metadata: StrategyExitMetadata,
     ) {
+        let key = match target {
+            CombinedExitTarget::Trade(key) | CombinedExitTarget::OrderLot(key) => key,
+        };
         let Some((from_entry, price, size, direction)) = (0..self.trade_ledger.open_count())
             .filter_map(|i| self.trade_ledger.open_at(i))
             .find(|trade| trade.key == key)
@@ -116,6 +171,19 @@ impl BrokerState {
         };
         let Some(trigger) = self.resolve_combined_exit(spec, price, direction) else {
             return;
+        };
+        let fifo_lot = matches!(target, CombinedExitTarget::OrderLot(_))
+            && self.close_entries_rule != pine_ir::StrategyCloseEntriesRule::Any;
+        let (basis, size) = if fifo_lot {
+            let Some(lot) = self.trade_ledger.exit_lot(key) else {
+                return;
+            };
+            if lot.filled_exit_ids.contains(&id) {
+                return;
+            }
+            (lot.original_quantity, lot.quantity)
+        } else {
+            (size, size)
         };
         let oca_group = self.placing_exit_oca_group();
         let reserved = self.reserved_quantity_excluding_oca_group(
@@ -136,12 +204,26 @@ impl BrokerState {
                 .remove_exit_by_identity_and_key(&id, &from_entry, Some(key));
             return;
         }
-        let Some((quantity, reserved_quantity)) = self.resolve_exit_quantity_request_for_available(
+        let Some((resolved, reserved_quantity)) = self.resolve_exit_quantity_request_for_available(
             quantity,
-            size,
+            basis,
             (size - reserved).max(0.0),
         ) else {
             return;
+        };
+        // Keep the lot that owns the trigger separate from the public FIFO
+        // trades that will absorb its fill.
+        let quantity = if fifo_lot {
+            PendingExitQuantity::PerTrade {
+                request: quantity,
+                sizes: vec![ExitSlice {
+                    key,
+                    qty: reserved_quantity,
+                }],
+                queue: self.trade_ledger.exit_queue(),
+            }
+        } else {
+            resolved
         };
         if self
             .order_book
@@ -211,18 +293,37 @@ impl BrokerState {
             spec.compare_relative,
             direction == TradeDirection::Long,
         );
+        let activation_ticks = spec.trail_points.map(|ticks| {
+            if spec.stop.is_some() && spec.trail_offset == Some(0.0) {
+                zero_offset_activation_ticks(entry_price, sign, ticks, spec.mintick)
+            } else {
+                ticks
+            }
+        });
         let activation = select_level(
             spec.trail_price,
-            relative(spec.trail_points, 1.0)?,
+            relative(activation_ticks, 1.0)?,
             spec.compare_relative,
             direction == TradeDirection::Long,
         );
+        // Absolute legs in a combined order use the same directional
+        // price grid as standalone exits.
+        let stop =
+            stop.map(|price| self.snap_order_price(price, direction == TradeDirection::Short));
+        let limit =
+            limit.map(|price| self.snap_order_price(price, direction == TradeDirection::Long));
         let trigger = if let (Some(activation), Some(offset)) = (activation, spec.trail_offset) {
             PendingExitTrigger::Trailing(PendingTrailingExit {
                 spec: PendingTrailingSpec {
                     fixed_stop: stop,
                     fixed_limit: limit,
-                    activation: PendingTrailingActivation::Price(activation),
+                    activation: match (spec.trail_price, spec.trail_points) {
+                        (None, Some(ticks)) => PendingTrailingActivation::Points {
+                            ticks,
+                            price: activation,
+                        },
+                        _ => PendingTrailingActivation::Price(activation),
+                    },
                     offset_price_distance: self.exit_tick_price_offset(offset, spec.mintick)?,
                 },
                 state: PendingTrailingState::Inactive,

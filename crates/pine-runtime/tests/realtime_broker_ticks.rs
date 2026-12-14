@@ -220,6 +220,32 @@ plot(strategy.position_size)
 }
 
 #[test]
+fn confirmed_close_keeps_a_reversal_submitted_before_a_named_close_in_one_order() {
+    let mut runtime = runtime(
+        r#"//@version=5
+strategy("Reverse", process_orders_on_close=true)
+if bar_index==0
+    strategy.entry("S",strategy.short,qty=1)
+if bar_index==1
+    strategy.entry("L",strategy.long,qty=1)
+    strategy.close("S")
+"#,
+    );
+    runtime.seed_historical(&[bar(0, 100.)]).unwrap();
+    runtime
+        .update(BarUpdate::forming(bar(60000, 101.)))
+        .unwrap();
+    let result = runtime
+        .update(BarUpdate::confirmed(bar(60000, 102.)))
+        .unwrap();
+    let s = result.strategy.unwrap();
+    assert_eq!(s.orders.len(), 2);
+    assert_eq!(s.orders[1].id, "L");
+    assert_eq!((s.orders[1].price, s.orders[1].qty), (102., 2.));
+    assert_eq!(s.position.last().unwrap().size, 1.);
+}
+
+#[test]
 fn process_orders_on_close_does_not_turn_forming_into_bar_close() {
     let mut runtime = runtime(
         r#"//@version=6

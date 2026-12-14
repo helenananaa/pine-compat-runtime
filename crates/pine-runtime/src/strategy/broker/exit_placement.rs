@@ -1,10 +1,7 @@
 use super::{
     BrokerState, StrategyExitMetadata,
     ledger::TradeDirection,
-    pending_exits::{
-        ExitQuantityRequest, PendingExit, PendingExitQuantity, PendingExitReservationFamily,
-        PendingExitTrigger,
-    },
+    pending_exits::{ExitQuantityRequest, PendingExit, PendingExitQuantity, PendingExitTrigger},
     types::InternalOrderKey,
 };
 use crate::RuntimeDiagnostic;
@@ -93,6 +90,47 @@ impl BrokerState {
         Some(whole_ticks * mintick)
     }
 
+    // FIFO can close the public record of an entry before its own
+    // targets execute. Resolve the ID against the originating lots.
+    pub(super) fn exit_target_quantity(&self, entry: &str) -> f64 {
+        if entry.is_empty() || self.close_entries_rule == pine_ir::StrategyCloseEntriesRule::Any {
+            return self.open_position_size_for_entry(entry);
+        }
+        self.trade_ledger
+            .exit_lots
+            .iter()
+            .filter(|lot| lot.id == entry)
+            .map(|lot| lot.quantity)
+            .sum()
+    }
+
+    pub(crate) fn has_exit_target(&self, entry: &str) -> bool {
+        self.exit_target_quantity(entry) > 0.0
+            || self
+                .order_book
+                .entries()
+                .pending_entry_target(entry)
+                .is_some_and(|(_, size)| size > 0.0)
+    }
+
+    pub(crate) fn place_inactive_exit(
+        &mut self,
+        id: String,
+        from_entry: String,
+        quantity: ExitQuantityRequest,
+        bar_index: usize,
+        metadata: StrategyExitMetadata,
+    ) {
+        self.place_exit(
+            id,
+            from_entry,
+            PendingExitTrigger::Inactive,
+            quantity,
+            bar_index,
+            metadata,
+        );
+    }
+
     pub(super) fn place_exit(
         &mut self,
         id: String,
@@ -116,72 +154,90 @@ impl BrokerState {
             });
             return;
         }
-        if self.position_size < 0.0
-            && !matches!(
-                trigger,
-                PendingExitTrigger::Stop(_)
-                    | PendingExitTrigger::Limit(_)
-                    | PendingExitTrigger::Bracket { .. }
-                    | PendingExitTrigger::Trailing(_)
-            )
-        {
-            return;
-        }
-        let open_entry_position_size = self.open_position_size_for_entry(&from_entry);
+        let inactive = trigger == PendingExitTrigger::Inactive;
+        let open_entry_position_size = self.exit_target_quantity(&from_entry);
         let target_position_size = if self.position_size != 0.0 && open_entry_position_size > 0.0 {
             open_entry_position_size
-        } else if let Some(pending_entry_quantity) =
-            self.order_book.entries().quantity_for_id(&from_entry)
+        } else if let Some((_, pending_entry_quantity)) =
+            self.order_book.entries().pending_entry_target(&from_entry)
         {
             pending_entry_quantity
         } else {
             return;
         };
 
-        let multiple_reservation_family = match (quantity, trigger.reservation_family()) {
-            (
-                ExitQuantityRequest::Fixed(_) | ExitQuantityRequest::Percent(_),
-                PendingExitReservationFamily::SingleTrigger,
-            ) => Some(PendingExitReservationFamily::SingleTrigger),
-            (
-                ExitQuantityRequest::Fixed(_) | ExitQuantityRequest::Percent(_),
-                PendingExitReservationFamily::Bracket,
-            ) => Some(PendingExitReservationFamily::Bracket),
-            (
-                ExitQuantityRequest::Fixed(_) | ExitQuantityRequest::Percent(_),
-                PendingExitReservationFamily::Trailing,
-            ) => Some(PendingExitReservationFamily::Trailing),
-            _ => None,
+        // Resolve the request independently of the available balance. A valid
+        // order can wait with zero reserved units until a peer releases them.
+        let mut basis = target_position_size;
+        if let [trade] = self.trade_ledger.exit_lots.as_slice()
+            && (from_entry.is_empty() || trade.id == from_entry)
+        {
+            // Per-lot exits can still attach to a later matching entry.
+            // Their sizing pass skips the lots already consumed by this ID.
+            if !from_entry.is_empty()
+                && (self.pyramiding_limit <= 1
+                    || self.close_entries_rule == pine_ir::StrategyCloseEntriesRule::Any)
+                && trade.filled_exit_ids.contains(&id)
+            {
+                return;
+            }
+            // Percentages refer to the entry size, even after an earlier
+            // partial close. Reservations still clamp to the surviving size.
+            basis = trade.original_quantity;
+        }
+        let request = quantity;
+        let Some((quantity, requested)) =
+            self.resolve_exit_quantity_request_for_available(quantity, basis, target_position_size)
+        else {
+            return;
         };
-        let oca_group = self.placing_exit_oca_group();
-        let released_identity = Some((id.as_str(), from_entry.as_str()));
-        let share_oca_group = oca_group
-            .as_ref()
-            .is_some_and(|group| self.has_same_exit_oca_group_peer(released_identity, group));
-        let keep_existing_peers = multiple_reservation_family.is_some() || share_oca_group;
-        let other_exits_are_supported_reservations = keep_existing_peers
+        let by_lot = open_entry_position_size > 0.
+            && self.use_full_lot_exits(&id, &from_entry, &trigger, &quantity)
+            && self.needs_independent_exits(&id, &from_entry);
+        if !by_lot
             && self
                 .order_book
                 .exits()
-                .other_exits_are_supported_reservations(&from_entry, released_identity);
-        let available_quantity = if other_exits_are_supported_reservations || share_oca_group {
-            let reserved = self.reserved_quantity_excluding_oca_group(
-                &from_entry,
-                released_identity,
-                oca_group.as_ref(),
-                None,
-            );
-            (target_position_size - reserved).max(0.0)
+                .find_by_identity(&id, &from_entry)
+                .is_some_and(|exit| matches!(exit.quantity, PendingExitQuantity::FullLot { .. }))
+        {
+            self.order_book.remove_exit_targets(&id, &from_entry);
+        }
+        let previous = self
+            .order_book
+            .exits()
+            .find_by_identity_and_key(&id, &from_entry, None);
+        // An amended entry keeps its key. After cancellation and a new
+        // submission under the same name, a renewed exit belongs in the
+        // new queue, even if its prices and quantity happen to be identical.
+        let prior_size = if open_entry_position_size == 0.0
+            && let Some(exit) = previous
+            && let Some(entry) = self.order_book.entries().find_by_id(&from_entry)
+            && entry.key.0 > exit.key.0
+        {
+            self.order_book
+                .remove_exit_by_identity_and_key(&id, &from_entry, None);
+            0.0
         } else {
-            target_position_size
+            previous.map_or(0.0, |exit| exit.reserved_quantity)
         };
-
-        let Some((quantity, reserved_quantity)) = self.resolve_exit_quantity_request_for_available(
-            quantity,
-            target_position_size,
-            available_quantity,
-        ) else {
-            return;
+        // A quantity applies to each matching trade. Preserve the slices
+        // even when FIFO later routes more than one to the oldest lot.
+        let (quantity, requested) =
+            self.exit_trade_slices(&id, &from_entry, request, quantity, requested);
+        let reserved = self
+            .order_book
+            .exits()
+            .total_reserved_for_entry(&from_entry, Some((&id, &from_entry)));
+        let available = self
+            .quantity_rules
+            .remaining(target_position_size, reserved);
+        // Per-lot sizes are already on the quantity grid. Truncating their
+        // sum again can turn an unchanged renewal into a new submission.
+        let reserved_quantity = if matches!(quantity, PendingExitQuantity::PerTrade { .. }) {
+            requested.min(available)
+        } else {
+            self.quantity_rules.reduction(requested, available)
         };
         if self
             .order_book
@@ -191,7 +247,7 @@ impl BrokerState {
                 pending_exit.id == id
                     && pending_exit.from_entry == from_entry
                     && pending_exit.trigger.placement_equivalent(&trigger)
-                    && pending_exit.quantity == quantity
+                    && pending_exit.quantity.same_request(&quantity)
                     && pending_exit.reserved_quantity == reserved_quantity
                     && pending_exit.metadata == metadata
             })
@@ -205,27 +261,154 @@ impl BrokerState {
             from_entry,
             target_trade_key: None,
             trigger,
+            multiple_reservation: inactive || quantity != PendingExitQuantity::Full,
             quantity,
             reserved_quantity,
-            multiple_reservation: multiple_reservation_family.is_some(),
             last_update_bar_index: bar_index,
             metadata,
         };
+        if by_lot {
+            self.place_full_lot_exits(&pending_exit);
+            return;
+        }
         let exit_id = pending_exit.id.clone();
         let exit_from = pending_exit.from_entry.clone();
-        if (keep_existing_peers && other_exits_are_supported_reservations) || share_oca_group {
-            self.order_book.replace_or_append_exit(pending_exit);
-        } else {
-            if pending_exit.from_entry.is_empty()
-                && pending_exit.quantity == PendingExitQuantity::Full
-            {
-                self.order_book
-                    .exits_mut()
-                    .clear_all_entry_deferred_relative();
-            }
-            self.order_book.replace_all_exit(pending_exit);
+        if inactive
+            || self
+                .order_book
+                .exits()
+                .has_per_entry_exit(&exit_id, &exit_from)
+        {
+            // Relative exits may still be waiting for the entry price, or
+            // already be expanded into one trigger per open trade.
+            self.order_book.remove_exit_targets(&exit_id, &exit_from);
         }
+        if exit_from.is_empty() && pending_exit.quantity == PendingExitQuantity::Full && !inactive {
+            for template in self.order_book.exits().all_entry_deferred_relative_exits() {
+                self.order_book.remove_exit_targets(&template.id, "");
+            }
+        }
+        self.order_book.replace_or_append_exit(pending_exit);
         self.assign_placed_exit_oca(&exit_id, &exit_from);
+        if prior_size > reserved_quantity {
+            self.redistribute_exit_quantity(&exit_from);
+        }
+    }
+
+    fn exit_trade_slices(
+        &self,
+        id: &str,
+        entry: &str,
+        request: ExitQuantityRequest,
+        quantity: PendingExitQuantity,
+        requested: f64,
+    ) -> (PendingExitQuantity, f64) {
+        // The native per-trade allocation probes cover FIFO. Keep explicit
+        // ANY entry sizing on its existing entry-scoped allocation path.
+        if (!entry.is_empty() && self.close_entries_rule == pine_ir::StrategyCloseEntriesRule::Any)
+            || request == ExitQuantityRequest::Full
+            || (!entry.is_empty()
+                && self.pyramiding_limit <= 1
+                && self.trade_ledger.open_count() < 2
+                // strategy.order bypasses the pyramiding limit. Several
+                // pending limit orders can fill on the same leg.
+                && self.order_book.entries().find_by_id(entry).is_none_or(|pending|pending.enforce_pyramiding))
+        {
+            return (quantity, requested);
+        }
+        let mut slices = Vec::new();
+        request.sizes_for_trades(
+            &self.trade_ledger,
+            id,
+            entry,
+            self.quantity_rules,
+            &mut slices,
+        );
+        let total = if self.trade_ledger.open_count() == 0 {
+            requested
+        } else {
+            slices.iter().map(|slice| slice.qty).sum()
+        };
+        (
+            PendingExitQuantity::PerTrade {
+                request,
+                sizes: slices,
+                queue: self.trade_ledger.exit_queue(),
+            },
+            total,
+        )
+    }
+
+    // Rebind existing exit calls after a new entry fills, keeping trigger
+    // priority and excluding older lots that already used this exit ID.
+    pub(super) fn expand_entry_exits(&mut self, entry: &str, entry_price: Option<f64>) {
+        let mut all_remaining = self.position_size.abs();
+        if !all_remaining.is_finite() || all_remaining == 0.0 {
+            return;
+        }
+        if !self
+            .order_book
+            .exits()
+            .iter()
+            .any(|exit| exit.from_entry.is_empty() || exit.from_entry == entry)
+        {
+            return;
+        }
+        if let Some(price) = entry_price {
+            self.attach_full_lot_exit(entry, price);
+        }
+        let mut named_remaining = self.exit_target_quantity(entry);
+        for exit in self.order_book.exits_mut().iter_mut() {
+            if exit.target_trade_key.is_some() {
+                continue;
+            }
+            let remaining = if exit.from_entry.is_empty() {
+                &mut all_remaining
+            } else if exit.from_entry == entry {
+                &mut named_remaining
+            } else {
+                continue;
+            };
+            match &mut exit.quantity {
+                PendingExitQuantity::PerTrade { request, sizes, .. } => {
+                    request.sizes_for_trades(
+                        &self.trade_ledger,
+                        &exit.id,
+                        &exit.from_entry,
+                        self.quantity_rules,
+                        sizes,
+                    );
+                    exit.reserved_quantity =
+                        remaining.min(sizes.iter().map(|slice| slice.qty).sum());
+                }
+                // A resting price order can be resized under the same ID.
+                // Market entries keep the quantities reserved at submission.
+                PendingExitQuantity::Full
+                    if exit.from_entry.is_empty() || entry_price.is_some() =>
+                {
+                    exit.reserved_quantity = *remaining
+                }
+                _ => {}
+            }
+            *remaining = self
+                .quantity_rules
+                .remaining(*remaining, exit.reserved_quantity);
+        }
+    }
+
+    pub(super) fn redistribute_exit_quantity(&mut self, entry: &str) {
+        let open = self.exit_target_quantity(entry);
+        let size = if open > 0.0 {
+            open
+        } else {
+            self.order_book
+                .entries()
+                .pending_entry_target(entry)
+                .map_or(0.0, |(_, qty)| qty)
+        };
+        self.order_book
+            .exits_mut()
+            .distribute_available(entry, size, self.quantity_rules);
     }
 
     pub(super) fn resolve_exit_quantity_request_for_available(
@@ -273,9 +456,10 @@ impl BrokerState {
                     });
                     return None;
                 }
-                let quantity = self
+                let raw = self
                     .quantity_rules
-                    .explicit_quantity(target_quantity * qty_percent / 100.0);
+                    .exit_percent(target_quantity, qty_percent);
+                let quantity = self.quantity_rules.explicit_quantity(raw);
                 let reserved = self.quantity_rules.reduction(quantity, available_quantity);
                 (quantity.is_finite() && quantity > 0. && reserved.is_finite() && reserved > 0.)
                     .then_some((PendingExitQuantity::Fixed(quantity), reserved))

@@ -131,6 +131,7 @@ impl BrokerState {
             position_size: 0.0,
             avg_price: 0.0,
             next_close_metadata: StrategyOrderMetadata::default(),
+            market_match: None,
             next_exit_metadata: StrategyExitMetadata::default(),
             next_exit_oca_name: None,
             entry_id: None,
@@ -176,13 +177,17 @@ impl BrokerState {
     }
 
     pub(crate) fn with_calc_on_order_fills(mut self, calc_on_order_fills: bool) -> Self {
+        self.allow_same_bar_price_fills(calc_on_order_fills);
+        self
+    }
+
+    pub(crate) fn allow_same_bar_price_fills(&mut self, allow: bool) {
         self.order_book
             .entries_mut()
-            .set_allow_same_bar_price_fills(calc_on_order_fills);
+            .set_allow_same_bar_price_fills(allow);
         self.order_book
             .exits_mut()
-            .set_allow_same_bar_price_fills(calc_on_order_fills);
-        self
+            .set_allow_same_bar_price_fills(allow);
     }
 
     pub(crate) fn with_point_value(mut self, value: f64) -> Self {
@@ -286,7 +291,7 @@ impl BrokerState {
         self.snap_fill_price(price) - self.slippage_price_offset
     }
 
-    fn snap_fill_price(&self, price: f64) -> f64 {
+    pub(crate) fn snap_fill_price(&self, price: f64) -> f64 {
         let Some(tick) = self.price_tick else {
             return price;
         };

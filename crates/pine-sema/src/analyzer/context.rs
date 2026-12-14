@@ -110,6 +110,7 @@ pub(crate) struct Analyzer {
     pub(crate) user_method_call_results: HashSet<ExprKey>,
     pub(crate) expr_types: HashMap<ExprKey, PineType>,
     pub(crate) pure_expr_series_ids: HashMap<String, SeriesId>,
+    pub(crate) lowering_if_body: bool,
     pub(crate) execution_scoped_series_ids: HashSet<SeriesId>,
     pub(crate) script_declaration: Option<(ScriptMode, Span)>,
     pub(crate) dynamic_requests: bool,

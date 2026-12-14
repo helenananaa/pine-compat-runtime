@@ -75,8 +75,8 @@ pub struct HirProgram {
     pub series_max_bars_back: Vec<HirSeriesMaxBarsBack>,
     pub history: HirHistoryRequirements,
     pub series_history: Vec<HirSeriesHistoryRequirement>,
-    /// Series used while inlining a UDF/method. After their first evaluation,
-    /// history advances per chart bar, carrying the last value on skipped bars.
+    /// Inlined UDF/method series and numeric history sources in v5+ if branches.
+    /// After their first evaluation, skipped bars carry the last sample forward.
     pub execution_scoped_series: Vec<SeriesId>,
 }
 

@@ -19,12 +19,7 @@ impl BrokerState {
         self.fill_same_bar_market_closes(bar_index, time, market_price);
         self.fill_pending_market_entries(bar_index, time, market_price);
         self.fill_same_bar_market_entries(bar_index, time, market_price);
-        self.order_book
-            .entries_mut()
-            .set_allow_same_bar_price_fills(true);
-        self.order_book
-            .exits_mut()
-            .set_allow_same_bar_price_fills(true);
+        self.allow_same_bar_price_fills(true);
         let tick = EntryPathTick {
             bar_index,
             time,
@@ -41,12 +36,7 @@ impl BrokerState {
                 break;
             }
         }
-        self.order_book
-            .entries_mut()
-            .set_allow_same_bar_price_fills(historical_same_bar_fills);
-        self.order_book
-            .exits_mut()
-            .set_allow_same_bar_price_fills(historical_same_bar_fills);
+        self.allow_same_bar_price_fills(historical_same_bar_fills);
         if exhausted {
             return Err(RuntimeError {
                 message: format!("strategy realtime event loop made no progress: bar {bar_index}"),

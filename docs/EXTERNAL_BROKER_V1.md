@@ -127,15 +127,15 @@ equity with a positive percentage budget and positive price rejects using the
 existing native rule. Account expressions inside requested contexts remain
 unsupported by semantic admission.
 
-Entry/order defaults use the placement bar's close, matching this runtime's
-native broker semantics even if the next fill gaps. The public default-quantity
-query instead uses its supplied fill price. Both use the shared native formula,
-currency-rate metadata and quantity rounding. This does not introduce future
-fill-price knowledge, Host execution costs into the formula, nonunit point
-values, or new order-account matching. Hosts retain fee/slippage/margin/fill
-authority. The currently supported external profile still rejects native
-commission/slippage declarations. These tests establish local/native agreement,
-not newly captured TradingView broker-output equivalence.
+The internal broker and external order intents share the placement price
+calculation. Cash sizing uses the submission close in the external profile.
+Percent-of-equity sizing starts at the close, applies the stop threshold,
+then bounds that estimate by the limit. A long stop at 11 with a submission
+close of 10 sizes at 11 even if the next open is 20. The public default-quantity
+query uses its supplied fill price. The host retains control of execution
+prices, fees, slippage and margin. The external profile still rejects native
+commission and slippage declarations. See the
+[native gap comparison](NATIVE_SIZING_EXITS_20261212.md).
 
 The 2026-10-20 default-sizing checkpoint passed all 7,929 Rust workspace tests,
 zero ignored, and all 1,838 checks against a freshly built Windows wheel

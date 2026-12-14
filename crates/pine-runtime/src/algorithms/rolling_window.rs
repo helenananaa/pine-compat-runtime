@@ -14,6 +14,12 @@ fn weighted_denominator(length: usize) -> f64 {
 pub(crate) struct RollingWindowState {
     pub(crate) values: SharedDeque<Option<f64>>,
     pub(crate) sum: f64,
+    // Only SMA carries the low component between bars. Other aggregates
+    // retain their own summation order.
+    sma_residual: f64,
+    prev_sma_residual: f64,
+    // Only a series length can need previously excluded valid samples again.
+    sma_older: Option<Box<SharedDeque<f64>>>,
     pub(crate) na_count: usize,
     nonzero_count: usize,
     /// Number of unequal adjacent samples; signed zeros compare as equal.
@@ -77,11 +83,15 @@ pub(crate) enum RisingFallingMode {
 
 impl RollingWindowState {
     pub(crate) fn retained_values(&self) -> usize {
-        self.values.len() + self.evicted.len()
+        self.values.len()
+            + self.evicted.len()
+            + self.sma_older.as_ref().map_or(0, |older| older.len())
     }
 
     pub(crate) fn retained_capacity(&self) -> usize {
-        self.values.capacity() + self.evicted.capacity()
+        self.values.capacity()
+            + self.evicted.capacity()
+            + self.sma_older.as_ref().map_or(0, |older| older.capacity())
     }
 
     pub(crate) fn push(&mut self, value: Option<f64>, length: usize) {
@@ -91,12 +101,12 @@ impl RollingWindowState {
         self.constant_certificate_invalid |= self.open_bar.is_some();
         let mut recover_tail = false;
         while self.values.len() >= length {
-            recover_tail |= self.remove_front();
+            recover_tail |= self.remove_front::<false>();
         }
         if recover_tail {
             self.recover_qualified_tail();
         }
-        self.append(value);
+        self.append::<false>(value);
         self.reset_zero_window_aggregates();
         self.recover_nonfinite_sum();
     }
@@ -108,6 +118,65 @@ impl RollingWindowState {
     /// then applies `value`. A different `bar` commits the previous append.
     /// `None` is an ordinary NA sample, not a discard.
     pub(crate) fn push_for_bar(&mut self, value: Option<f64>, length: usize, bar: usize) {
+        self.push_sample_for_bar::<false>(value, length, bar);
+    }
+
+    pub(crate) fn push_sma_for_bar(&mut self, value: Option<f64>, length: usize, bar: usize) {
+        // SMA counts valid observations. A missing update must also
+        // retract an earlier provisional value on the same bar.
+        if value.is_none() {
+            self.discard_for_bar(bar);
+            return;
+        }
+        self.push_sample_for_bar::<true>(value, length, bar);
+    }
+
+    /// Resize the valid suffix even when the source is missing. Keep older
+    /// samples outside the aggregate so a changing length costs only the
+    /// number of samples crossing the window boundary.
+    pub(crate) fn push_dynamic_sma_for_bar(
+        &mut self,
+        value: Option<f64>,
+        length: usize,
+        bar: usize,
+    ) {
+        self.discard_for_bar(bar);
+        let keep = length.saturating_sub(usize::from(value.is_some()));
+        let mut older = self.sma_older.take().unwrap_or_default();
+        let mut recover_tail = false;
+        while self.values.len() > keep {
+            older.push_back(self.values[0].expect("SMA retains only valid values"));
+            recover_tail |= self.remove_front::<true>();
+        }
+        if recover_tail {
+            self.recover_qualified_tail();
+        }
+        while self.values.len() < keep {
+            let Some(sample) = older.pop_back() else {
+                break;
+            };
+            if let Some(first) = self.values.front() {
+                self.change_count += usize::from(*first != Some(sample));
+            }
+            self.nonzero_count += usize::from(sample != 0.0);
+            self.accumulate::<true>(sample);
+            self.values.push_front(Some(sample));
+        }
+        // Keep the committed suffix available for a same-bar retraction.
+        while older.len() > crate::MAX_SERIES_HISTORY_VALUES.saturating_sub(self.values.len()) {
+            older.pop_front();
+        }
+        self.sma_older = Some(older);
+        self.recover_nonfinite_sum();
+        self.push_sma_for_bar(value, length, bar);
+    }
+
+    fn push_sample_for_bar<const SMA: bool>(
+        &mut self,
+        value: Option<f64>,
+        length: usize,
+        bar: usize,
+    ) {
         if length == 0 {
             return;
         }
@@ -120,16 +189,17 @@ impl RollingWindowState {
             let Some(evicted) = self.values.front().copied() else {
                 break;
             };
-            recover_tail |= self.remove_front();
+            recover_tail |= self.remove_front::<SMA>();
             self.evicted.push_back(evicted);
         }
         let tail_recovered = recover_tail && self.recover_qualified_tail();
-        self.append(value);
+        self.append::<SMA>(value);
         // For nearby same-sign values, Sterbenz's lemma gives an exact input
         // difference. Apply that small delta to the sum once instead of rounding
         // after both the removal and insertion. Other transitions keep the
         // existing path, including large magnitude jumps and opposite signs.
-        if !tail_recovered
+        if !SMA
+            && !tail_recovered
             && self.evicted.len() == 1
             && let (Some(incoming), Some(outgoing)) = (value, self.evicted[0])
             && incoming.is_sign_positive() == outgoing.is_sign_positive()
@@ -154,7 +224,7 @@ impl RollingWindowState {
     #[cfg(test)]
     pub(crate) fn pop_front(&mut self) {
         self.constant_certificate_invalid |= self.open_bar.is_some() && !self.values.is_empty();
-        if self.remove_front() {
+        if self.remove_front::<false>() {
             self.recover_qualified_tail();
         }
         self.recover_nonfinite_sum();
@@ -162,14 +232,14 @@ impl RollingWindowState {
 
     /// Remove one sample in constant time and qualify a possible lost tail.
     /// A push combines these flags and reconstructs once after all evictions.
-    fn remove_front(&mut self) -> bool {
+    fn remove_front<const SMA: bool>(&mut self) -> bool {
         let mut recover_tail = false;
         if let Some(value) = self.values.pop_front() {
             if let Some(next) = self.values.front() {
                 self.change_count -= usize::from(value != *next);
             }
             if let Some(value) = value {
-                self.sum -= value;
+                self.accumulate::<SMA>(-value);
                 self.nonzero_count -= usize::from(value != 0.0);
                 recover_tail = self.lost_tail_needs_recovery(value);
             } else {
@@ -428,12 +498,29 @@ impl RollingWindowState {
         (mean.is_finite() && (mean / scale).to_bits() == normalized_mean.to_bits()).then_some(mean)
     }
 
-    fn append(&mut self, value: Option<f64>) {
+    fn accumulate<const SMA: bool>(&mut self, value: f64) {
+        if !SMA {
+            self.sum += value;
+            return;
+        }
+        // A single lost bit can change a cross of two smoothed series.
+        // Keep the rounding remainder through evictions and insertions,
+        // then divide the rounded total once when reading the mean.
+        let (sum, error) = two_sum(self.sum, value);
+        if sum.is_finite() {
+            (self.sum, self.sma_residual) = two_sum(sum, self.sma_residual + error);
+        } else {
+            self.sum = sum;
+            self.sma_residual = 0.0;
+        }
+    }
+
+    fn append<const SMA: bool>(&mut self, value: Option<f64>) {
         if let Some(previous) = self.values.back() {
             self.change_count += usize::from(*previous != value);
         }
         if let Some(value) = value {
-            self.sum += value;
+            self.accumulate::<SMA>(value);
             self.nonzero_count += usize::from(value != 0.0);
             self.values.push_back(Some(value));
         } else {
@@ -447,6 +534,7 @@ impl RollingWindowState {
         // A window containing only exact zeros has exact zero aggregates.
         if self.nonzero_count == 0 && self.na_count == 0 {
             self.sum = 0.0;
+            self.sma_residual = 0.0;
         }
     }
 
@@ -457,6 +545,7 @@ impl RollingWindowState {
             && let Some(sum) = self.reconstructed_sum(false)
         {
             self.sum = sum;
+            self.sma_residual = 0.0;
         }
     }
 
@@ -489,6 +578,7 @@ impl RollingWindowState {
             && sum != self.sum
         {
             self.sum = sum;
+            self.sma_residual = 0.0;
             return true;
         }
         false
@@ -551,6 +641,7 @@ impl RollingWindowState {
     fn begin_open_append(&mut self, bar: usize) {
         self.open_bar = Some(bar);
         self.prev_sum = self.sum;
+        self.prev_sma_residual = self.sma_residual;
         self.prev_na_count = self.na_count;
         self.prev_nonzero_count = self.nonzero_count;
         self.prev_change_count = self.change_count;
@@ -560,6 +651,7 @@ impl RollingWindowState {
     fn undo_open_append(&mut self) {
         self.values.pop_back();
         self.sum = self.prev_sum;
+        self.sma_residual = self.prev_sma_residual;
         self.na_count = self.prev_na_count;
         self.nonzero_count = self.prev_nonzero_count;
         self.change_count = self.prev_change_count;

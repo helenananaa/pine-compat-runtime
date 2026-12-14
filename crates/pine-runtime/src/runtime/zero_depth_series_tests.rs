@@ -158,6 +158,30 @@ fn sparse_manual_ids_preserve_bounded_unbounded_and_clamped_retention() {
 }
 
 #[test]
+fn implicit_previous_close_can_be_declared_but_not_retained() {
+    let hir = program(
+        r#"//@version=6
+strategy("clamped implicit history", max_bars_back=0)
+plot(ta.tr(true))
+plot(ta.atr(2))
+"#,
+    );
+    let mut runtime = HistoricalRuntime::new(&hir);
+    runtime.append_bars(&[bar(0, 10.0), bar(1, 15.0)]).unwrap();
+    let result = runtime.result();
+    // With no previous close, true range falls back to high minus low.
+    assert_eq!(
+        result.plots[0].values,
+        [PineValue::Float(0.0), PineValue::Float(0.0)]
+    );
+    assert_eq!(
+        result.plots[1].values,
+        [PineValue::Na, PineValue::Float(0.0)]
+    );
+    assert_eq!(runtime.profile().series_values, 0);
+}
+
+#[test]
 fn global_zero_max_bars_back_keeps_dynamic_reads_and_miss_diagnostics() {
     let mut hir =
         program("//@version=6\nindicator(\"clamped\")\nplot(na(close[bar_index]) ? 1 : 0)\n");

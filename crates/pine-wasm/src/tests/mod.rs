@@ -9222,7 +9222,7 @@ fn request_host_data_runs_through_direct_wasm_api() {
     );
     assert_eq!(
         parsed["plots"][40]["values"],
-        serde_json::json!([null, null, 100, 100, 100])
+        serde_json::json!([null, null, null, 100, 100])
     );
     assert_eq!(
         parsed["plots"][41]["values"],
@@ -9416,7 +9416,7 @@ fn request_host_data_runs_through_direct_wasm_api() {
     assert_eq!(
         parsed["plots"][80]["values"],
         serde_json::json!([
-            null,
+            0,
             null,
             26.666666666666664,
             26.666666666666664,
@@ -9425,7 +9425,7 @@ fn request_host_data_runs_through_direct_wasm_api() {
     );
     assert_eq!(
         parsed["plots"][81]["values"],
-        serde_json::json!([null, null, 1, 1, 1])
+        serde_json::json!([1, 1, 1, 1, 1])
     );
     assert_eq!(
         parsed["plots"][82]["values"],
@@ -9537,11 +9537,11 @@ fn request_host_data_runs_through_direct_wasm_api() {
     );
     assert_eq!(
         parsed["plots"][106]["values"],
-        serde_json::json!([null, null, null, null, null])
+        serde_json::json!([null, null, 0, 0, null])
     );
     assert_eq!(
         parsed["plots"][107]["values"],
-        serde_json::json!([null, null, null, null, null])
+        serde_json::json!([null, null, 1, 1, 1])
     );
     assert_eq!(
         parsed["plots"][108]["values"],
@@ -9769,17 +9769,11 @@ fn request_host_data_runs_through_direct_wasm_api() {
     );
     assert_eq!(
         parsed["plots"][163]["values"],
-        serde_json::json!([null, null, 100, 100, 100])
+        serde_json::json!([null, null, null, 100, 100])
     );
     assert_eq!(
         parsed["plots"][164]["values"],
-        serde_json::json!([
-            null,
-            null,
-            33.33333333333333,
-            33.33333333333333,
-            33.33333333333333
-        ])
+        serde_json::json!([null, null, null, 0, 0])
     );
     assert_eq!(
         parsed["plots"][165]["values"],
@@ -9799,11 +9793,11 @@ fn request_host_data_runs_through_direct_wasm_api() {
     );
     assert_eq!(
         parsed["plots"][169]["values"],
-        serde_json::json!([null, null, null, null, 100])
+        serde_json::json!([null, null, null, null, null])
     );
     assert_eq!(
         parsed["plots"][170]["values"],
-        serde_json::json!([null, null, null, null, 50])
+        serde_json::json!([null, null, null, null, null])
     );
     assert_eq!(
         parsed["plots"][171]["values"],

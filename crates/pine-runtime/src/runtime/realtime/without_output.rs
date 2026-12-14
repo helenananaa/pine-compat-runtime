@@ -12,12 +12,53 @@ impl RealtimeRuntime<'_> {
         update: BarUpdate,
         context: RealtimeUpdateContext,
     ) -> Result<(), RuntimeError> {
-        self.update_inner(update, context)?;
+        self.update_inner(update, context, false)?;
+        self.finish_snapshot_update();
+        Ok(())
+    }
+
+    /// Simulate a complete OHLC preview immediately after an open-only
+    /// observation. For offline replay only: observed feed updates must use
+    /// `update` instead. Confirmation remains a separate update.
+    pub fn preview_inferred_ohlc(
+        &mut self,
+        bar: Bar,
+        execution_time: Option<i64>,
+    ) -> Result<(), RuntimeError> {
+        let Some((opening, context)) = self.live_chart else {
+            return Err(RuntimeError {
+                message: "OHLC replay requires an opening observation".into(),
+            });
+        };
+        if context.opening_update == Some(false)
+            || opening.open != bar.open
+            || opening.high != bar.open
+            || opening.low != bar.open
+            || opening.close != bar.open
+            || opening.volume != 0.
+            || self.request_environment().has_standard_ohlc_provider()
+        {
+            return Err(RuntimeError {
+                message:
+                    "OHLC replay requires an open-only observation without a standard OHLC provider"
+                        .into(),
+            });
+        }
+        let context = RealtimeUpdateContext {
+            execution_time,
+            opening_update: Some(false),
+        };
+        let strategy = self.confirmed.program.script_mode == pine_ir::ScriptMode::Strategy;
+        self.update_inner(BarUpdate::forming(bar), context, strategy)?;
+        self.finish_snapshot_update();
+        Ok(())
+    }
+
+    fn finish_snapshot_update(&mut self) {
         self.revision += 1;
         self.apply_output_retention();
         self.sync_cursor();
         self.last_changes = None;
-        Ok(())
     }
 
     /// Replace history without materializing a result. Reset replicas from a

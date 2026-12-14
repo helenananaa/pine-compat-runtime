@@ -170,6 +170,41 @@ pub(crate) enum QuantityGrid {
     Decimal(QuantityStep),
 }
 
+impl QuantityGrid {
+    fn parts(self) -> (u64, u32) {
+        match self {
+            Self::LegacyPrecision(scale) => (1, scale.ilog10()),
+            Self::Decimal(step) => (step.coefficient, step.decimals),
+        }
+    }
+
+    // Only convert already aligned quantities. In particular, do not
+    // promote an input just below a step to the next tradable size.
+    fn lots(self, quantity: f64) -> Option<u128> {
+        let (step, places) = self.parts();
+        let (coefficient, decimals) = decimal_parts(&quantity.to_string()).ok()?;
+        let units = u128::from(coefficient)
+            .checked_mul(10_u128.checked_pow(places.checked_sub(decimals)?)?)?;
+        let step = u128::from(step);
+        (units % step == 0).then_some(units / step)
+    }
+
+    fn quantity(self, lots: u128) -> Option<f64> {
+        let (step, places) = self.parts();
+        let units = lots.checked_mul(u128::from(step))?;
+        decimal_text(units.to_string().into_bytes(), places, false)
+            .parse()
+            .ok()
+    }
+
+    fn percentage(self, quantity: f64, percent: f64) -> Option<f64> {
+        let lots = self.lots(quantity)?;
+        let (numerator, places) = decimal_parts(&percent.to_string()).ok()?;
+        let denominator = 10_u128.checked_pow(places + 2)?;
+        self.quantity(lots.checked_mul(u128::from(numerator))? / denominator)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct QuantityRules {
     pub(crate) grid: Option<QuantityGrid>,
@@ -198,6 +233,36 @@ impl QuantityRules {
 
     pub(crate) fn explicit_quantity(self, quantity: f64) -> f64 {
         self.minimum_quantity(self.truncate(quantity, false))
+    }
+
+    pub(crate) fn exit_percent(self, quantity: f64, percent: f64) -> f64 {
+        self.grid
+            .and_then(|grid| grid.percentage(quantity, percent))
+            .unwrap_or_else(|| quantity * percent / 100.0)
+    }
+
+    // Reconcile arithmetic on already quantized lots only. Never add
+    // this allowance when truncating a submitted quantity.
+    pub(crate) fn grid_tolerance(self) -> f64 {
+        match self.grid {
+            Some(QuantityGrid::LegacyPrecision(scale)) => 1e-8 / f64::from(scale),
+            Some(QuantityGrid::Decimal(step)) => 1e-8 * step.value(),
+            None => 0.0,
+        }
+    }
+
+    pub(crate) fn remaining(self, available: f64, used: f64) -> f64 {
+        if used >= available || used == 0.0 {
+            return (available - used).max(0.0);
+        }
+        if let Some(grid) = self.grid
+            && let Some(total) = grid.lots(available)
+            && let Some(debit) = grid.lots(used)
+            && let Some(left) = grid.quantity(total.saturating_sub(debit))
+        {
+            return left;
+        }
+        available - used
     }
 
     pub(crate) fn margin_cover(self, quantity: f64) -> f64 {
@@ -306,6 +371,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn fractional_exit_percent_uses_whole_contract_steps() {
+        let rules = QuantityRules {
+            grid: Some(QuantityGrid::Decimal(QuantityStep::parse("0.025").unwrap())),
+            minimum: None,
+        };
+        assert_eq!(rules.exit_percent(0.8, 12.5), 0.1);
+        assert_eq!(rules.exit_percent(0.775, 12.5), 0.075);
+        assert_eq!(rules.exit_percent(0.8, 12.499999999999998), 0.075);
+        assert_eq!(rules.remaining(0.8, 0.775), 0.025);
+        assert_eq!(rules.remaining(0.8, 0.9), 0.);
+    }
+
+    #[test]
+    fn reductions_keep_a_real_last_step_and_unquantized_residuals() {
+        let rules = QuantityRules::legacy(Some(10_000));
+        assert_eq!(rules.remaining(1., 0.9999), 0.0001);
+        assert_eq!(rules.explicit_quantity(1.2795999999999998), 1.2795);
+        let below = 1.0_f64.next_down();
+        let unquantized = QuantityRules::default();
+        assert_eq!(unquantized.remaining(1., below), 1. - below);
+        assert_eq!(unquantized.exit_percent(1., 0.001), 0.001 / 100.);
+        assert_eq!(rules.remaining(1., below), 1. - below);
     }
 
     #[test]

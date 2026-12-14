@@ -132,7 +132,7 @@ fn replacing_unfilled_limit_with_na_switches_to_market_and_preserves_oca() {
 }
 
 #[test]
-fn price_expressions_are_evaluated_once_and_invalid_prices_remain_diagnostics() {
+fn price_expressions_are_evaluated_once() {
     for command in ["entry", "order"] {
         let script = format!(
             "//@version=5\nstrategy(\"evaluation\")\nvar calls = array.new_int()\nprice() =>\n    array.push(calls, bar_index)\n    float(na)\nif bar_index == 0\n    strategy.{command}(\"E\", strategy.long, limit=price(), stop=price())\nplot(array.size(calls))"
@@ -145,18 +145,37 @@ fn price_expressions_are_evaluated_once_and_invalid_prices_remain_diagnostics() 
                 .iter()
                 .all(|v| v.as_f64() == Some(2.0))
         );
-        for price in ["0", "-1"] {
-            let result = run_historical(&compile(&format!(
-                "//@version=6\nstrategy(\"invalid\")\nstrategy.{command}(\"E\", strategy.long, limit=bar_index * 0 + ({price}))"
-            )), &bars()).unwrap();
-            let strategy = result.strategy.unwrap();
-            assert!(strategy.orders.is_empty());
-            assert!(
-                strategy
-                    .diagnostics
-                    .iter()
-                    .any(|d| d.code == "E_STRATEGY_PRICE")
-            );
+    }
+}
+
+#[test]
+fn finite_nonpositive_order_levels_are_prices_not_missing_arguments() {
+    for version in 2..=6 {
+        for command in ["entry", "order"] {
+            for price in ["0", "-1", "close - close", "close - close - 1"] {
+                for (side, args, fills) in [
+                    ("long", format!("limit={price}"), false),
+                    ("short", format!("stop={price}"), false),
+                    ("short", format!("limit={price}"), true),
+                    ("long", format!("stop={price}"), true),
+                    ("short", format!("stop=200, limit={price}"), true),
+                    ("long", format!("stop={price}, limit=200"), true),
+                ] {
+                    let script = format!(
+                        "//@version={version}\nstrategy(\"Signed price\")\nif time == 1700000000000\n    strategy.{command}(\"E\", strategy.{side}, qty=1, {args})\nplot(strategy.position_size)"
+                    );
+                    let s = run_historical(&compile(&script), &bars())
+                        .unwrap()
+                        .strategy
+                        .unwrap();
+                    assert!(s.diagnostics.is_empty(), "{script}");
+                    assert_eq!(s.orders.len(), usize::from(fills), "{script}");
+                    if fills {
+                        assert_eq!(s.orders[0].bar_index, 1, "{script}");
+                        assert_eq!(s.orders[0].price, bars()[1].open, "{script}");
+                    }
+                }
+            }
         }
     }
 }

@@ -30,7 +30,6 @@ impl OrderBook {
         key
     }
 
-    #[cfg(test)]
     pub(super) fn next_order_sequence(&self) -> u64 {
         self.next_order_sequence
     }
@@ -156,6 +155,11 @@ impl OrderBook {
         self.prune_oca_membership();
     }
 
+    pub(super) fn remove_exit_targets(&mut self, id: &str, from_entry: &str) {
+        self.exits.remove_exit_targets(id, from_entry);
+        self.prune_oca_membership();
+    }
+
     pub(super) fn remove_exit_by_identity_and_key(
         &mut self,
         id: &str,
@@ -164,17 +168,47 @@ impl OrderBook {
     ) {
         self.exits
             .remove_by_identity_and_key(id, from_entry, target_trade_key);
+        self.prune_exit_oca_membership();
+    }
+
+    pub(super) fn after_margin_call(&mut self, ledger: &super::ledger::TradeLedger) {
+        // Both the intrabar path and direct tick evaluation must invalidate
+        // pending entries before deciding which exit targets still exist.
+        self.entries.clear_all();
+        let size = ledger.net_position().signed_size.abs();
+        self.exits.reconcile_margin_targets(|id, key| {
+            if let Some(key) = key {
+                return ledger.open_quantity_for_key(key);
+            }
+            if id.is_empty() {
+                return size;
+            }
+            ledger.open_at(0).map_or(0.0, |trade| {
+                ledger.open_quantity_for_entry_direction(trade.direction, id)
+            })
+        });
         self.prune_oca_membership();
     }
 
-    pub(super) fn retain_exits_for_pending_entries(&mut self, filling_entry_id: Option<&str>) {
+    pub(super) fn retain_exits_for_pending_entries(
+        &mut self,
+        filling_entry_id: Option<&str>,
+        closed: &[super::ledger::TradeAllocation],
+    ) {
         let mut pending_ids: HashSet<String> =
             self.entries.iter().map(|entry| entry.id.clone()).collect();
         if let Some(id) = filling_entry_id {
+            // A queued return to the old side does not extend the
+            // lifetime of the closed trade's exits past a reversal.
+            for allocation in closed {
+                pending_ids.remove(&allocation.entry_id);
+            }
             pending_ids.insert(id.to_owned());
         }
         self.exits.retain_for_pending_entries(&pending_ids);
-        self.prune_oca_membership();
+        // The order that crossed zero and its same-tick peers can already
+        // be out of the pending book. They still need their OCA membership.
+        self.prune_exit_oca_membership();
     }
 
     #[allow(dead_code)]
@@ -204,26 +238,27 @@ impl OrderBook {
         members
     }
 
+    // Return whether an explicit group handled this exit. Its lifecycle
+    // is controlled by the OCA group, not by a persistent exit template.
     pub(super) fn apply_oca_after_exit_fill(
         &mut self,
         id: &str,
         from_entry: &str,
         target_trade_key: Option<u64>,
         filled_qty: f64,
-    ) {
+    ) -> bool {
         let filled = OcaMember::Exit {
             id: id.to_owned(),
             from_entry: from_entry.to_owned(),
             target_trade_key,
         };
-        let Some(group) = self.oca_membership.get(&filled).cloned() else {
-            return;
+        let Some(group) = self.oca_membership.remove(&filled) else {
+            return false;
         };
-        self.oca_membership.remove(&filled);
-        if group.oca_type != OcaType::Reduce {
-            return;
+        if group.oca_type == OcaType::Reduce {
+            let _ = self.apply_group_peer_effects(&filled, &group, Some(filled_qty));
         }
-        let _ = self.apply_group_peer_effects(&filled, &group, Some(filled_qty));
+        true
     }
 
     pub(super) fn apply_oca_after_fill(
@@ -332,6 +367,14 @@ impl OrderBook {
             .collect::<HashSet<_>>();
         self.oca_membership.retain(|member, _| match member {
             OcaMember::Order(key) => live_order_keys.contains(key),
+            OcaMember::Exit { .. } => true,
+        });
+        self.prune_exit_oca_membership();
+    }
+
+    fn prune_exit_oca_membership(&mut self) {
+        self.oca_membership.retain(|member, _| match member {
+            OcaMember::Order(_) => true,
             OcaMember::Exit {
                 id,
                 from_entry,

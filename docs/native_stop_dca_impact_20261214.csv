@@ -1,0 +1,17 @@
+sha256,before,after,before_net,after_net,same_fills,incremental,history,forming,first_difference
+b57ae4e83e6aa82cf7f68f7dff7c466f9fab5dad6f838102c0c1fbd79b8f3a43,7,8,-165.97,-371.91,False,True,True,True,"[(2, ['exitBarIndex', 'exitTime', 'exitPrice', 'profit'])]"
+1e2c7260185a651201cd4dc51b11304bacfc690ee61a23220f2e16e5222c7b40,26,25,27.9815,42.5024,False,True,True,True,"[(3, ['exitBarIndex', 'exitTime', 'exitPrice', 'profit'])]"
+696b1489829f4c20cca39128693ff39eddb902d40b15971e6cf78aba2cec80ef,26,25,10.2813,18.9976,False,True,True,True,"[(3, ['exitPrice', 'profit'])]"
+a4af1eaff27fa82190ee7471faa98162dacdbd2f66e4fc2798a1ba52c87dcae2,66,74,-2542.6821,-2634.7981,False,True,True,True,"[(5, ['qty', 'profit'])]"
+d3efbc30be7b2ceae656521d36d63960de22dce810d1c4735ec4dfe5577765ab,33,25,12.8952,15.1251,False,True,True,True,"[(3, ['exitBarIndex', 'exitTime', 'exitPrice', 'profit'])]"
+378a28335d5ea4e4b0ef07bbf0a7715d50cd3bbc98eea1cd24efbbc27351dd42,1,1,0.1266,0.3032,False,True,True,True,"[(1, ['entryBarIndex', 'exitBarIndex', 'entryTime', 'exitTime', 'entryPrice', 'exitPrice', 'qty', 'profit'])]"
+ca07d6cbab03e5988fbfacac6a0fb54fe43427b9dac6a3b1db5c0fa9218b692c,20,23,15.8563,15.5599,False,True,True,True,"[(3, ['exitBarIndex', 'exitTime', 'exitPrice', 'profit'])]"
+ca2a92fe925a9498925ba1dd81305e0ba2ac8a3855e2aeb1d58fc546f44694b0,80,56,225.1254,235.9378,False,True,True,True,"[(4, ['qty', 'profit'])]"
+04a40c6e70bf0cb65402dc2c431122782cfc3b1a07e0d388e861fd219eea0d06,201,200,8580.9762,8483.0532,False,True,True,True,"[(16, ['exitBarIndex', 'exitTime', 'exitPrice', 'profit'])]"
+6f23fd5a33ff2eae4d82b487b7cf3325983d9aa8cf03fabb9946b10eb10004b5,25,25,28.1171,37.595,False,True,True,True,"[(3, ['exitBarIndex', 'exitTime', 'exitPrice', 'profit'])]"
+d291197380ca30fd301b125ad18f48ec0f92ae2dc9b3de5e3560377b67722a69,47,47,-110644.1972,-70458.8142,False,True,True,True,"[(3, ['exitPrice', 'profit'])]"
+9067cf750644d5c5c15b9dab5411dfd27cd296a7f95d7f606fa8c43d8f8d2349,43,43,4501.45,4501.45,True,True,True,True,[]
+11708222a872994966d69a4fbcd4b70c21ca0e7512b088925d9528b9d89c0dd0,7,8,-165.97,-371.91,False,True,True,True,"[(2, ['exitBarIndex', 'exitTime', 'exitPrice', 'profit'])]"
+ea0bce6286e1367a3aa806698c01375b67e12737892094ff0bc68e305b9e2576,7,7,-4334.35,-4334.34,False,True,True,True,"[(7, ['entryPrice', 'profit'])]"
+521292c962fe162547c8190e33958daf6a71a3655ab98447bd625c3d524e782e,43,43,4501.45,4501.45,True,True,True,True,[]
+e750f39fdf29e1b0a801089de44d62b8ea143e15eef2626792124fab692eadcb,26,25,10.2813,18.9976,False,True,True,True,"[(3, ['exitPrice', 'profit'])]"

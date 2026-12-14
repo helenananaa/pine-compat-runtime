@@ -182,6 +182,7 @@ impl BrokerState {
                     (!pending.from_entry.is_empty()).then_some(pending.from_entry.as_str()),
                     pending.reserved_quantity,
                     self.close_entries_rule,
+                    self.quantity_rules.grid_tolerance(),
                 )
             }
         };
@@ -208,7 +209,7 @@ impl BrokerState {
                             .map(|allocation| allocation.quantity)
                             .sum::<f64>();
                     }
-                    ledger.apply_allocations(&allocations);
+                    ledger.apply_allocations(&allocations, self.quantity_rules, None);
                 }
                 continue;
             }
@@ -218,27 +219,8 @@ impl BrokerState {
                 .filter(|allocation| allocation.trade_key == target)
                 .map(|allocation| allocation.quantity)
                 .sum::<f64>();
-            ledger.apply_allocations(&allocations);
+            ledger.apply_allocations(&allocations, self.quantity_rules, None);
         }
         reserved
-    }
-
-    pub(super) fn has_same_exit_oca_group_peer(
-        &self,
-        released_identity: Option<(&str, &str)>,
-        oca_group: &OcaGroupKey,
-    ) -> bool {
-        self.order_book.exits().iter().any(|pending_exit| {
-            if released_identity
-                .is_some_and(|(id, from)| pending_exit.id == id && pending_exit.from_entry == from)
-            {
-                return false;
-            }
-            self.order_book.oca_group(&OcaMember::Exit {
-                id: pending_exit.id.clone(),
-                from_entry: pending_exit.from_entry.clone(),
-                target_trade_key: pending_exit.target_trade_key,
-            }) == Some(oca_group)
-        })
     }
 }

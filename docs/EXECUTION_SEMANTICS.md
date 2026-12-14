@@ -190,21 +190,17 @@ positive const numeric cash amount. When a supported `strategy.entry` omits
 boundary. When the host explicitly supplies chart quantity precision, the
 result is truncated to that contract grid before placing the order.
 `strategy(..., default_qty_type=strategy.percent_of_equity, default_qty_value=N)`
-accepts a positive const numeric default entry percentage. When a supported
-`strategy.entry` omits `qty`, the percent-of-equity subset calculates the
-absolute quantity once at placement time as
-`strategy.equity * N / 100 / close`, using the current supported equity and
-current close. `strategy.default_entry_qty(fill_price)` returns the same
-configured default size without placing an order: fixed sizing returns `N`,
-cash sizing returns `N / fill_price`, and percent-of-equity sizing returns
-`strategy.equity * N / 100 / fill_price`. It does not add the quantity needed
-to reverse an existing position. Direct, named, UDF, and history reads are
-supported; non-positive or non-finite prices return `na` in the price-dependent
-modes, as does non-positive or non-finite equity in percent mode. Indicator and
-requested-context use are rejected, and the helper does not expand public
-strategy JSON. Contracts, margin constraints beyond the current explicit-margin
-long and short subsets, cross-currency conversion, symbol precision rounding, and
-lot-step constraints remain unsupported.
+sets an equity percentage. When the runtime sizes an entry or order
+without an explicit quantity, it uses the current mark rounded to the chart
+tick as the initial price estimate. Host price metadata must describe the
+actual instrument grid. A long stop raises the estimate to at least the stop, then a long
+limit caps it at the tick-aligned limit. A short order inverts both comparisons.
+Orders without a limit include adverse slippage. A nonpositive estimate on a
+positive-price chart falls back to the submission mark. The budget calculation
+accounts for contract value, currency conversion, commission and quantity
+precision. A same-bar market fill can recompute size using execution equity.
+`strategy.default_entry_qty(fill_price)` uses its caller's price directly and
+does not include the additional quantity needed to reverse a position.
 `strategy(..., commission_type=strategy.commission.cash_per_contract,
 commission_value=N)` accepts a finite non-negative const numeric
 cash-per-contract commission. `strategy(...,
@@ -277,20 +273,55 @@ limit, or above the configured verified limit threshold. Long stop entries
 fill at the stop price when the path visits a price at or above the stop.
 Short stop entries fill at the stop price when the path visits a price at or
 below the stop.
-Long stop-limit entries activate when the path visits a price at or above the
-stop. On a high-first bar they may fill at the limit on the same bar after
-activation when the path later visits a price at or below the limit, or below
-the configured verified limit threshold. Short and low-first stop-limit fills
-stay fail-closed until a later bar: short stop-limit entries activate when the
-path visits a price at or below the stop and fill at the limit on a later
-historical bar when the path visits a price at or above the limit, or above
-the configured verified limit threshold. Trailing activation, ratchet, and
-fill use only visited path marks.
-Pending entries emit no public order while pending. Only one net long position
-is supported; repeated entry calls while a position is open are ignored under
-the current no-pyramiding rule. Explicit `qty` overrides the declaration
-default. The resolved quantity, limit price, and stop price must be positive,
-and non-positive runtime values are reported in the strategy diagnostics array.
+For stop and stop-limit entries and orders, activation rounds up to the chart tick for buys and
+down for sells. Equity sizing uses that same threshold. A stop-limit fill
+at a gap open also rounds to the chart grid.
+If the first observed price satisfies both the stop and the verified limit,
+a long or short stop-limit entry can fill immediately at that price.
+An intrabar stop crossing can also fill immediately at the stop if the
+verified limit is already marketable there. When a retracement is required,
+a historical long order on a high-first bar may fill on a subsequent visit
+to the verified limit. The current historical model defers short and low-first
+retracement fills until a later bar. Trailing activation, ratchet, and fill
+use only observed marks.
+At the pyramiding limit, a preceding full market close targeting an open
+entry or an earlier pending market reversal can free capacity. Keep the
+subsequent entry pending and check capacity again at execution. Cancelling
+the reversal does not bypass this check.
+
+An opposite-side stop entry includes the quantity needed to cover the
+position at submission. If a protective exit fills first, its closed
+quantity becomes part of the new opening size. If the reversing entry
+fills first at a shared trigger, an already triggered protective stop
+can open a separate lot for its reserved size. At a gap open the nearer
+stop has priority, with submission order breaking ties. See the
+[p34 stop comparisons](NATIVE_STOP_HISTORY_20261213.md).
+
+With FIFO partial exits, a reported close can consume the oldest trade
+while several originating entries still have unexited quantities. The
+broker tracks their pyramiding slots separately from the open trades
+visible to Pine. A direct close or a reducing generic order can release
+a slot. See the [pyramiding comparison](NATIVE_PYRAMIDING_20261212.md).
+
+When opposing market orders match within one broker observation, the closed
+portion reports the buy as entry and the sell as exit, including the
+corresponding IDs, comments and execution prices. Submission order still
+determines the remaining net position. An existing short from a separate
+observation keeps its original direction, even on the same chart bar.
+See the [native comparison](NATIVE_MARKET_TREND_20261212.md).
+
+When a reversal and a return to the same entry ID execute together, a
+replacement trade does not inherit the old trade's pending exits. A full
+named stop on the front trade already crossed at the opening mark can
+still net against the batch after market entries fill. An opening fill
+recalculation can also reverse at that opening mark. The verified cases
+are listed in the [high-delta replay](NATIVE_HIGH_DELTA_20261212.md).
+
+Pending entries emit no public order while pending. Explicit `qty` overrides
+the declaration default. Quantity validation is independent of price levels.
+For `strategy.entry` and `strategy.order`, a finite limit or stop can be
+zero or negative. A missing or `na` level omits that leg. If both legs
+are omitted the order is a market order.
 Configured slippage worsens supported long entry fill prices after trigger
 selection.
 Supported `strategy.exit` calls use the pending-exit model described below.
@@ -430,9 +461,14 @@ Const bool `process_orders_on_close=true` fills eligible market
 `strategy.entry`, `strategy.order`, `strategy.close`, and `strategy.close_all`
 intents at the creation bar close after script statements, so script-visible
 state on that bar remains pre-fill while public trades and equity include the
-fill. `immediately=true` still fills during the close command. Const bool
-`calc_on_order_fills=true` re-executes strategy statements after a historical
-fill, refreshes live `strategy.*` state for that extra pass, resumes the
+fill. A historical closing pass settles its orders without another execution
+on that close. A single earlier market reversal can consume the position
+before a later full close for its old entry ID. A full close can free a
+pyramiding slot for an entry later in the same execution. A close carried
+from an earlier fill pass stays pending but cannot grant that slot by itself.
+See the [closing-order comparisons](NATIVE_CLOSE_PROCESSING_20261212.md).
+Const bool `calc_on_order_fills=true` re-executes strategy statements after a
+historical open or intrabar fill, refreshes live `strategy.*` state for that extra pass, resumes the
 current bar's remaining path from the fill mark rather than restarting at
 open, and can fill price-based entries placed on that pass on later ticks of
 the same bar. Series history, plots, and `ta.*` state are restored to the bar-start
@@ -576,6 +612,18 @@ for that realtime update. A non-calculating update preserves the latest user
 state and visible output. Confirmation commits the resulting bar history;
 `confirmed_result()` remains the last committed snapshot until then.
 See LIVE_TICK_REFERENCE_AUDIT.md for native coverage and unresolved input limits.
+
+For **offline** replay, `RealtimeRuntime::preview_inferred_ohlc` accepts a
+complete chart bar after a forming observation with all four prices at
+the open and zero volume. The broker walks the inferred chart legs once,
+using the orders left by the opening update. It skips the opening gap and
+opening market batch already processed. The preview is speculative until
+a separate confirmation. Scripts calculating on every tick can change
+orders on the opening observation, so a synthetic replay may produce a
+different stop price from a historical bar. Ordinary feed updates and
+provider-supplied standard OHLC observations keep their point semantics.
+See the [forming replay checks](NATIVE_FORMING_REPLAY_20261212.md).
+
 Historical price-based fills on a bar run through a deterministic fill-path:
 market closes and entries at open, then the selected open-high-low-close or
 open-low-high-close walk. Same-tick pyramiding still fills every eligible
@@ -748,13 +796,10 @@ bypass the `strategy.entry()` pyramiding limit; omitted long `qty` uses the
 configured default quantity at placement time.
 Fixture-backed stop-limit-short
 `strategy.order(id, strategy.short, qty=..., stop=stop_price, limit=limit_price)`
-orders use the supported short stop-limit model: activation occurs when the
-path visits a price at or below the stop, and the limit fill stays fail-closed
-until a later historical bar when the path visits a price at or above the
-limit or above the configured verified limit threshold. They open or increase
-short exposure while flat or already short without using the `strategy.entry()`
-pyramiding limit, and apply signed netting after stop activation and a later
-limit fill. Explicit positive `qty` is required.
+orders activate at or below the stop. A marketable limit can execute at
+activation. A short order requiring a retracement waits for a later historical
+bar at or above the verified limit. Like its long counterpart it bypasses
+entry pyramiding and applies signed netting on fill.
 Fixture-backed market
 `strategy.order(id, strategy.long, qty=...)` and
 `strategy.order(id, strategy.short, qty=...)` orders apply signed netting on the
@@ -777,7 +822,18 @@ places the new one. `strategy.cancel(id)` clears matching pending generic
 orders, pending exits, deferred relative exits, and pending closes, including
 when those families share a public id. Generic-order reductions allocate FIFO, or
 id-specific ANY when `close_entries_rule` is ANY and the order id matches an
-open entry; unmatched ANY stays FIFO. Const/simple `oca_name` with explicit
+open entry. Unmatched ANY stays FIFO.
+
+For a pending `strategy.order`, a named relative profit or loss exit waits for
+the opening portion of the fill. A partial reduction alone does not activate
+it. On reversal, subtract the covered quantity on the configured quantity
+grid before reserving percentages. When adding to the same ID, price each
+target from its own fill. Under FIFO, the lot that owns the target and the
+trades that absorb its execution can differ. Consuming a public trade does
+not by itself cancel the remaining reservation of its source lot.
+See the [order netting comparisons](NATIVE_ORDER_NETTING_20261213.md).
+
+Const/simple `oca_name` with explicit
 `strategy.oca.none` keeps grouped `strategy.entry` and `strategy.order`
 intents independent. `strategy.oca.cancel` cancels still-pending same-group
 entry and generic-order peers after a fill, in internal creation order, and
@@ -817,9 +873,9 @@ entry price and short `loss=ticks` to a stop above it. Stage 14h accepts the
 same four one-downside/one-upside brackets on matching shorts; the stop/loss
 leg fills on `high >= stop`, the limit/profit leg fills on
 `low <= limit` minus verification offset, and both-touch prefers stop/loss.
-Stage 14i trailing shorts activate when `low <= activation`, persist
-`low + offset` as the active stop without filling that bar, ratchet that stop
-downward only, and fill later when `high >= active_stop`. Phase N adds profit-only
+A short trail activates at or below its activation price, then ratchets
+downward. A subsequent observation on the same bar can hit its stop.
+Phase N adds profit-only
 `strategy.exit(id, from_entry, profit=ticks)` and loss-only
 `strategy.exit(id, from_entry, loss=ticks)` helpers. Phase R adds the first
 bracket subset: exactly one downside leg plus one upside leg, covering
@@ -830,19 +886,35 @@ optional `qty_percent` on those same supported trigger shapes. Stage 4 accepts
 `qty` and `qty_percent` together on those same supported trigger shapes, with
 fixed `qty` determining the reserved or filled quantity. Quantity forms evaluate
 once at placement time, must be finite and positive, and store an absolute
-requested close quantity on the single pending exit. When only `qty_percent` is
-used, it resolves against the current open position size as
-`position_size * qty_percent / 100.0`, and values above 100 are allowed because
-fills clamp to the current position size. Omitted `qty` and omitted
+requested close quantity on the single pending exit. The FIFO exit path
+sizes each matching entry separately. Each `qty_percent` uses the original
+entry quantity, including after a partial reduction and when `from_entry`
+is omitted. Repeating a filled exit ID cannot rearm it for that lot.
+A new trade with the same entry ID gets its own exit history. With
+pyramiding enabled, ordinary ungrouped partial stop, limit and bracket
+instructions can wait for later matching entries in the same position
+until cancelled. An instruction waiting for a new lot reserves no size.
+Limits submitted by `strategy.order` round down for buys and up for sells
+on the configured price grid, as for `strategy.entry`.
+Reservations and fills clamp to the remaining quantity. Omitted `qty` and omitted
 `qty_percent` keep the previous full-position behavior.
 
-Profit/loss and trailing tick arguments convert finite non-negative tick
-distances from `strategy.position_avg_price` using the host-supplied chart
-`syminfo.mintick`, then
-reuse the same pending-exit lifecycle: accepted calls are not eligible on the
-bar where they are created or replaced, and a later historical bar with
-`low <= stop/loss price` or `high >= limit/profit price` fills at the selected
-exit price. Configured limit-order verification requires supported long
+For quantities aligned to a configured contract grid, the broker scales the
+count of whole steps by the decimal exit percentage before truncation.
+It subtracts aligned reservations and fills in whole steps. FIFO and ANY
+can consume the exact final lot when allocation arithmetic differs by at
+most 1e-8 of one step. This tolerance does not apply to user input or to
+charts without a quantity grid. Values outside the checked integer
+conversion range retain the floating-point path. See the
+[quantity replay](NATIVE_EXIT_QUANTITY_20261212.md).
+
+Relative distances use the host's `syminfo.mintick`. The trailing offset
+counts complete ticks back from an observed extreme. Fractional activation
+distances advance to the next reachable tick. A newly placed trail on an
+open trade can arm at the placement close. A later observation can execute
+the stop, including a gap through it at the next open. A favorable gap that
+fills a limit exit uses the open rounded to the chart price grid.
+Configured limit-order verification requires supported long
 limit/profit exit fills to move the configured number of ticks beyond the
 limit/profit price while still filling at the original limit/profit price.
 Configured slippage worsens the supported long exit fill price after trigger
@@ -850,25 +922,13 @@ selection without changing trigger conditions. Single-trigger, bracket, and
 trailing exits with explicit fixed
 `qty` or `qty_percent` can keep multiple pending reservations for different
 identities and share one reservation pool for the current matching long entry.
-Same-side touched candidates fill in placement order. When downside
-stop/loss/trailing candidates and upside limit/profit candidates are both
-touched on the same eligible bar, only downside candidates fill on that bar in
-placement order; opposite-side candidates remain pending if a long position
-remains. If both legs of one bracket are touched on the same eligible bar, that
-bracket contributes its downside stop/loss candidate. Omitted-quantity
-full-position exits still use one-effective-pending replacement behavior across
-supported single-trigger, bracket, and trailing forms, even when the
-replacement uses a different `id + from_entry` identity. A later omitted
-full-position exit clears earlier explicit fixed-`qty` or `qty_percent`
-reservations for the current matching long entry. A trailing exit activates on
-a later eligible bar when
-`high >= activation_price`, sets its active stop to `high - offset_distance`,
-and does not fill on the activation bar. On later bars, an active trailing exit
-fills first when `low <= active_stop`; otherwise the active stop ratchets upward
-and never decreases. When an inactive trailing reservation activates on the same
-bar where an upside reservation fills, the trailing reservation persists its
-active state and does not contribute a fill candidate until a later bar. A
-filled exit appends exactly one `strategy.exit` order event with the absolute
+Path order determines which eligible price level is reached first.
+For relative exits without `from_entry`, a partial profit target and a
+trailing exit with distinct IDs can reserve different portions of the same
+trade. The trailing exit takes the remaining available quantity. Each
+deferred template is keyed by exit ID so a later entry can inherit both.
+The historical path can visit the profit level and then the trailing stop
+within the same bar. A filled exit appends one `strategy.exit` order event with the absolute
 filled quantity, records a closed trade under the source entry id for that
 quantity, reduces or clears the current long position, and updates the normal
 position/equity snapshots. Phase M, Phase N, Phase R, Phase S, Phase U, Phase V,
@@ -1097,17 +1157,36 @@ x = close + open
 
 `x` receives a new current value on every bar where the declaration executes.
 The value can be committed into its series history after the bar execution.
-Normal and tuple declarations inside `if` blocks are scoped to the branch. If
-the branch is skipped, branch-local series slots commit `na` for that bar.
+Normal and tuple declarations inside `if` blocks are scoped to the branch.
+In v5 and v6, numeric history sources local to an `if` or `else` arm keep
+their last sample on skipped bars. Offsets still count chart bars. A value
+explicitly set to `na` replaces the previous sample. An identical calculation
+in another arm or the outer scope has its own history. A reference to a
+variable declared outside the arm reads the declaring scope's history.
+Directly indexed numeric strategy statistics are sampled on each strategy
+pass before immediate closes settle, even if the read is conditional.
+See the [intermittent history comparisons](NATIVE_PIVOT_IF_HISTORY_20261213.md).
 
 When an `if` is used as a declaration value, both branches must end with a
 value-producing expression. Void side-effect calls such as `alert()` are not
 valid branch results, and neither are trailing declarations or reassignment
 statements.
 
-For v6 scripts, `and` and `or` use lazy evaluation: the right operand is skipped
-when the left operand already determines the result. Earlier-version scripts
-keep strict operand evaluation for this runtime's legacy subset.
+For v6 scripts, `and` and `or` skip the right-hand result when the left
+operand determines the answer. A positive constant history reference
+can still sample its numeric source on that bar. For example, in
+`held and high > (close + 1.5 * ta.atr(12))[1]` the price band advances
+even while flat. An unindexed ATR in the skipped operand stays inactive.
+This path admits numeric arithmetic and ATR, EMA, SMA and RMA calls with
+supported inputs. It does not execute skipped blocks, user functions or
+collection operations. See the [p21 comparison](NATIVE_STOP_HISTORY_20261213.md).
+Earlier versions keep strict operand evaluation.
+
+In v5 and v6 a top-level ternary can also keep a supported numeric history
+source current while its result is skipped. For example, on a bar where
+`g` is true, `g ? (close + 1)[1] : na` uses the previous chart close
+even if `g` was false then. An `if` expression with separate local arms
+uses the branch history described above.
 
 `for i = start to end` loops over an inclusive integer range. The runtime
 increments when `start <= end` and decrements when `start > end`. An explicit

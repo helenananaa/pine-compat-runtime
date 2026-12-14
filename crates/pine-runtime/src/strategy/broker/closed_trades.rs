@@ -79,7 +79,38 @@ pub(super) struct ClosedTradeFill {
     pub(super) close_metadata: StrategyOrderMetadata,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct MarketMatch {
+    pub(super) first_key: u64,
+    pub(super) id: String,
+    pub(super) metadata: StrategyOrderMetadata,
+}
+
 impl BrokerState {
+    pub(super) fn record_netting_fill(&mut self, trade_key: u64, mut fill: ClosedTradeFill) {
+        if let Some(order) = &self.market_match
+            && trade_key >= order.first_key
+        {
+            // Native closedtrades pairs simultaneous market fills with the
+            // buy as entry and sell as exit, independent of submission order.
+            // Keep actual order netting, fees and the remaining position intact.
+            fill.exit_id.clone_from(&order.id);
+            fill.close_metadata.clone_from(&order.metadata);
+            if fill.qty < 0.0 {
+                std::mem::swap(&mut fill.entry_id, &mut fill.exit_id);
+                std::mem::swap(&mut fill.entry_fill.entry_price, &mut fill.exit_price);
+                std::mem::swap(
+                    &mut fill.entry_fill.entry_metadata,
+                    &mut fill.close_metadata,
+                );
+                fill.entry_fill.entry_commission =
+                    fill.commission - fill.entry_fill.entry_commission;
+                fill.qty = -fill.qty;
+            }
+        }
+        self.record_closed_trade_fill(fill);
+    }
+
     pub(super) fn record_closed_trade_fill(&mut self, fill: ClosedTradeFill) {
         let mut extrema = fill.entry_fill.extrema;
         let quantity = fill.qty.abs();

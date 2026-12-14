@@ -146,22 +146,26 @@ impl BrokerState {
     }
 
     fn snap_exit_price(&self, price: f64, is_limit: bool, from_entry: &str) -> f64 {
-        let Some(tick) = self.price_tick else {
-            return price;
-        };
-        if !price.is_finite() {
-            return price;
-        }
         let is_long =
             if self.position_size != 0.0 && self.open_position_size_for_entry(from_entry) > 0.0 {
                 self.position_size > 0.0
-            } else if let Some(pending_entry) = self.order_book.entries().find_by_id(from_entry) {
-                pending_entry.direction == PendingEntryDirection::Long
+            } else if let Some((direction, _)) =
+                self.order_book.entries().pending_entry_target(from_entry)
+            {
+                direction == PendingEntryDirection::Long
             } else if self.position_size != 0.0 {
                 self.position_size > 0.0
             } else {
                 return price;
             };
+        // Limits round toward a favorable price, stops toward an adverse one.
+        self.snap_order_price(price, is_long == is_limit)
+    }
+
+    pub(crate) fn snap_order_price(&self, price: f64, round_up: bool) -> f64 {
+        let Some(tick) = self.price_tick else {
+            return price;
+        };
         let ticks = price / tick;
         if !ticks.is_finite() {
             return price;
@@ -172,8 +176,6 @@ impl BrokerState {
             // price can be a few ULPs above a touched high/low at that tick.
             return canonical_tick_price(nearest, tick);
         }
-        // Limits round toward a favorable price, stops toward an adverse one.
-        let round_up = is_long == is_limit;
         let aligned = if round_up {
             ticks.ceil()
         } else {

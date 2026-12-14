@@ -11387,7 +11387,7 @@ def test_run_script_request_fixture_matches_cli_contract():
     assert result["plots"][37]["values"] == [None, None, 20.0, 21.0, 22.0]
     assert result["plots"][38]["values"] == [None, None, 21.0, 22.0, 23.0]
     assert result["plots"][39]["values"] == [None, None, 21.0, 22.0, 23.0]
-    assert result["plots"][40]["values"] == [None, None, 100.0, 100.0, 100.0]
+    assert result["plots"][40]["values"] == [None, None, None, 100, 100]
     assert result["plots"][41]["values"] == [None, None, 21.0, 21.666666666666668, 22.444444444444446]
     assert result["plots"][42]["values"] == [20.0, 20.75, 21.75, 22.8125, 23.875]
     assert result["plots"][43]["values"] == [20.0, 20.875, 21.9375, 23.0, 24.03125]
@@ -11463,8 +11463,8 @@ def test_run_script_request_fixture_matches_cli_contract():
     assert result["plots"][77]["values"] == [20.0, 20.5, 21.25, 22.125, 23.0625]
     assert result["plots"][78]["values"] == [24.0, 32.5, 37.25, 40.125, 42.0625]
     assert result["plots"][79]["values"] == [16.0, 8.5, 5.25, 4.125, 4.0625]
-    assert result["plots"][80]["values"] == [None, None, 26.666666666666664, 26.666666666666664, 26.666666666666664]
-    assert result["plots"][81]["values"] == [None, None, 1.0, 1.0, 1.0]
+    assert result["plots"][80]["values"] == [0.0, None, 26.666666666666664, 26.666666666666664, 26.666666666666664]
+    assert result["plots"][81]["values"] == [1.0, 1.0, 1.0, 1.0, 1.0]
     assert result["plots"][82]["values"] == [None, None, None, 10.0, 10.0]
     assert result["plots"][83]["values"] == [None, None, None, 0.0, 0.0]
     assert result["plots"][84]["values"] == [None, None, None, None, 100.0]
@@ -11513,8 +11513,8 @@ def test_run_script_request_fixture_matches_cli_contract():
     assert result["plots"][103]["values"] == [None, None, 100.0, 100.0, 150.0]
     assert result["plots"][104]["values"] == [None, None, 100.0, 100.0, 250.0]
     assert result["plots"][105]["values"] == [None, None, 100.0, 100.0, 50.0]
-    assert result["plots"][106]["values"] == [None, None, None, None, None]
-    assert result["plots"][107]["values"] == [None, None, None, None, None]
+    assert result["plots"][106]["values"] == [None, None, 0, 0, None]
+    assert result["plots"][107]["values"] == [None, None, 1, 1, 1]
     assert result["plots"][108]["values"] == [None, None, None, None, None]
     assert result["plots"][109]["values"] == [None, None, None, None, None]
     assert result["plots"][110]["values"] == [None, None, None, None, None]
@@ -11580,20 +11580,14 @@ def test_run_script_request_fixture_matches_cli_contract():
     assert result["plots"][160]["values"] == [None, None, 20.0, 21.0, 22.0]
     assert result["plots"][161]["values"] == [None, None, 21.0, 22.0, 23.0]
     assert result["plots"][162]["values"] == [None, None, 21.0, 22.0, 23.0]
-    assert result["plots"][163]["values"] == [None, None, 100.0, 100.0, 100.0]
-    assert result["plots"][164]["values"] == [
-        None,
-        None,
-        33.33333333333333,
-        33.33333333333333,
-        33.33333333333333,
-    ]
+    assert result["plots"][163]["values"] == [None, None, None, 100, 100]
+    assert result["plots"][164]["values"] == [None, None, None, 0, 0]
     assert result["plots"][165]["values"] == [None, None, None, None, 150.0]
     assert result["plots"][166]["values"] == [None, None, None, None, 100.0]
     assert result["plots"][167]["values"] == [None, None, None, None, 100.0]
     assert result["plots"][168]["values"] == [None, None, None, None, 150.0]
-    assert result["plots"][169]["values"] == [None, None, None, None, 100.0]
-    assert result["plots"][170]["values"] == [None, None, None, None, 50.0]
+    assert result["plots"][169]["values"] == [None, None, None, None, None]
+    assert result["plots"][170]["values"] == [None, None, None, None, None]
     assert result["plots"][171]["values"] == [
         None,
         None,

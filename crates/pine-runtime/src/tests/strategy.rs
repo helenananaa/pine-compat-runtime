@@ -180,7 +180,7 @@ if bar_index == 0
 if bar_index == 1
     strategy.entry("same", strategy.{direction}, qty=0.75)
 if bar_index == 2
-    strategy.entry("zero", strategy.{opposite}, qty=0)
+    strategy.entry("zero", strategy.{direction}, qty=0)
 if bar_index == 3
     strategy.entry("R", strategy.{opposite}, qty=0.75{order_args}, comment="rounded reversal", alert_message="reversal filled")
 plot(strategy.position_size)
@@ -2318,21 +2318,19 @@ fn strategy_order_oca_cancel_cancels_peer_and_keeps_unrelated_group() {
 }
 
 #[test]
-fn strategy_exit_oca_reduce_lets_stop_cover_grouped_limit() {
+fn strategy_exit_oca_reduce_reduces_the_remaining_stop_after_grouped_limit() {
     let strategy = run_named_strategy_fixture(
         "strategy_exit_oca_reduce.pine",
         include_str!("../../../../tests/fixtures/runtime/strategy_exit_oca_reduce.pine"),
     );
     assert_eq!(
         strategy.position.last().map(|snapshot| snapshot.size),
-        Some(0.0)
+        Some(1.0)
     );
-    assert_eq!(strategy.orders.len(), 3);
+    assert_eq!(strategy.orders.len(), 2);
     assert_eq!(strategy.orders[1].id, "TP");
     assert_eq!(strategy.orders[1].qty, 1.0);
-    assert_eq!(strategy.orders[2].id, "SL");
-    assert_eq!(strategy.orders[2].qty, 1.0);
-    assert_eq!(strategy.trades.len(), 2);
+    assert_eq!(strategy.trades.len(), 1);
 }
 
 #[test]
@@ -5357,6 +5355,105 @@ plot(strategy.closedtrades)
             PineValue::Int(2),
         ]
     );
+}
+
+#[test]
+fn partial_tick_exits_bind_each_fill_price_before_fifo_allocation() {
+    for (version, rule, side, leg, quantity) in [
+        (5, "FIFO", "long", "profit", "qty=0.25"),
+        (6, "FIFO", "long", "profit", "qty_percent=25"),
+        (5, "ANY", "long", "profit", "qty=0.25"),
+        (5, "FIFO", "short", "loss", "qty=0.25"),
+    ] {
+        let source = SourceFile::new(
+            "lot-prices.pine",
+            format!(
+                r#"//@version={version}
+strategy("lot prices", pyramiding=4, close_entries_rule="{rule}", initial_capital=1000000)
+if bar_index == 0 or bar_index == 3 or bar_index == 4
+    strategy.entry("L", strategy.{side}, qty=1)
+if bar_index == 1
+    strategy.exit("X", "L", {leg}=199.95, {quantity})
+"#
+            ),
+        );
+        let analysis = analyze_source(&source);
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        let program = analysis.hir.unwrap();
+        let bars = [
+            bar(100.),
+            bar(100.),
+            bar_ohlc(100., 103., 99., 101.),
+            bar(90.),
+            bar_ohlc(80., 83., 79., 81.),
+            bar_ohlc(70., 73., 69., 71.),
+            bar(110.),
+        ];
+        let result = run_historical(&program, &bars).unwrap();
+        let strategy = result.strategy.unwrap();
+        assert!(strategy.diagnostics.is_empty());
+        assert_eq!(strategy.trades.len(), 3);
+        for (i, trade) in strategy.trades.iter().enumerate() {
+            let price = [100., 80., 70.][i];
+            assert_eq!(trade.exit_price, price + 2.);
+            assert_eq!(trade.entry_price, if rule == "FIFO" { 100. } else { price });
+            assert_eq!(trade.exit_bar_index, [2, 4, 5][i]);
+            assert_eq!(trade.qty.abs(), 0.25);
+        }
+    }
+}
+
+#[test]
+fn cancelled_or_repriced_tick_exits_do_not_rearm_the_old_price() {
+    for (action, prices) in [
+        ("strategy.cancel(\"X\")", vec![102.]),
+        (
+            "strategy.exit(\"X\", \"L\", limit=105, qty=0.25)",
+            vec![102., 105.],
+        ),
+    ] {
+        let source = SourceFile::new(
+            "replace-target.pine",
+            format!(
+                r#"//@version=5
+strategy("replace target", pyramiding=3)
+if bar_index == 0 or bar_index == 3
+    strategy.entry("L", strategy.long, qty=1)
+if bar_index == 1
+    strategy.exit("X", "L", profit=200, qty=0.25)
+if bar_index == 2
+    {action}
+"#
+            ),
+        );
+        let analysis = analyze_source(&source);
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        let result = run_historical(
+            &analysis.hir.unwrap(),
+            &[
+                bar(100.),
+                bar(100.),
+                bar_ohlc(100., 103., 99., 101.),
+                bar(90.),
+                bar_ohlc(80., 83., 79., 81.),
+                bar_ohlc(90., 106., 89., 100.),
+            ],
+        )
+        .unwrap();
+        let trades = result.strategy.unwrap().trades;
+        assert_eq!(
+            trades.iter().map(|t| t.exit_price).collect::<Vec<_>>(),
+            prices
+        );
+    }
 }
 
 #[test]
@@ -9227,6 +9324,12 @@ fn native_percent_sizing_rounds_cash_budget_before_contract_grid() {
             volume: 29064.0,
         },
     ];
+    // The FX example includes a five-decimal submission close.
+    let chart = ChartContext::default()
+        .with_price_grid(1, 100_000)
+        .unwrap()
+        .with_quantity_precision(0)
+        .unwrap();
     for (capital, percent, direction, expected) in cases {
         let source = SourceFile::new(
             "native-percent-budget.pine",
@@ -9240,11 +9343,10 @@ fn native_percent_sizing_rounds_cash_budget_before_contract_grid() {
             "{:?}",
             analysis.diagnostics
         );
-        let chart = ChartContext::default().with_quantity_precision(0).unwrap();
         let result = run_historical_with_request_environment(
             &analysis.hir.unwrap(),
             &bars,
-            RequestEnvironment::default().for_chart(chart),
+            RequestEnvironment::default().for_chart(chart.clone()),
         )
         .unwrap();
         let strategy = result.strategy.unwrap();
@@ -9261,7 +9363,6 @@ fn native_percent_sizing_rounds_cash_budget_before_contract_grid() {
         "{:?}",
         analysis.diagnostics
     );
-    let chart = ChartContext::default().with_quantity_precision(0).unwrap();
     let result = run_historical_with_request_environment(
         &analysis.hir.unwrap(),
         &bars,
@@ -11605,7 +11706,7 @@ if bar_index == 0
     strategy.entry("L", strategy.long, qty=2)
     strategy.exit("KEEP", "L", limit=120)
 if bar_index == 1
-    strategy.exit("BAD", "L", stop=95, qty=0)
+    strategy.exit("BAD", "L", stop=95, qty=-1)
 "#,
     );
     let analysis = analyze_source(&source);
@@ -11646,7 +11747,7 @@ if bar_index == 0
     strategy.entry("L", strategy.long, qty=2)
     strategy.exit("KEEP", "L", limit=120)
 if bar_index == 1
-    strategy.exit("BAD", "L", stop=95, qty_percent=0)
+    strategy.exit("BAD", "L", stop=95, qty_percent=-1)
 "#,
     );
     let analysis = analyze_source(&source);
@@ -12382,6 +12483,97 @@ plot(strategy.equity)
     assert_eq!(strategy.trades[0].entry_price, 3.0);
     assert_eq!(strategy.trades[0].exit_price, 3.0);
     assert_eq!(strategy.trades[0].profit, 0.0);
+}
+
+#[test]
+fn pending_limit_exit_survives_unrelated_flattening_and_same_id_updates() {
+    // L is repriced after S closes. Only an existing L can own XL at submission.
+    for (working, cancel, immediate) in [
+        (true, "", true),
+        (false, "", false),
+        (true, "strategy.cancel(\"L\")", true),
+        (true, "strategy.cancel(\"XL\")", false),
+    ] {
+        let source = SourceFile::new(
+            "pending-exit.pine",
+            format!(
+                r#"//@version=5
+strategy("pending exit", initial_capital=100000, backtest_fill_limits_assumption=2)
+if bar_index == 0 and {working}
+    strategy.entry("L", strategy.long, qty=1, limit=9.99)
+if bar_index == 1
+    strategy.entry("S", strategy.short, qty=1, limit=749)
+if bar_index == 2
+    strategy.exit("XL", "L", stop=734.02, limit=763.98)
+    strategy.exit("XS", "S", stop=690.84, limit=734.02)
+if bar_index == 3
+    {cancel}
+    strategy.entry("L", strategy.long, qty=2, limit=660.63)
+if bar_index == 4
+    strategy.exit("XL", "L", stop=685.4661, limit=673.8426)
+"#
+            ),
+        );
+        let analysis = analyze_source(&source);
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        let bars = [
+            bar(660.),
+            bar(685.02),
+            bar_ohlc(685.65, 784.76, 684., 775.51),
+            bar_ohlc(775.51, 805.31, 757.1, 783.01),
+            bar_ohlc(678.05, 692.39, 637.65, 684.66),
+            bar_ohlc(684.7, 740.31, 671., 729.29),
+        ];
+        let result = run_historical(&analysis.hir.unwrap(), &bars).unwrap();
+        let strategy = result.strategy.unwrap();
+        assert!(
+            strategy.diagnostics.is_empty(),
+            "{:?}",
+            strategy.diagnostics
+        );
+        assert_eq!(strategy.trades.len(), 2);
+        assert_eq!(strategy.trades[0].exit_id, "XS");
+        let trade = &strategy.trades[1];
+        assert_eq!(trade.entry_bar_index, 4);
+        assert_eq!(trade.entry_price, 660.63);
+        assert_eq!(trade.qty, 2.);
+        assert_eq!(trade.exit_id, "XL");
+        assert_eq!(trade.exit_bar_index, if immediate { 4 } else { 5 });
+        assert!((trade.exit_price - if immediate { 660.61 } else { 684.7 }).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn verified_limits_move_the_path_cursor_without_repricing_the_entry() {
+    for (direction, sign) in [("long", 1.), ("short", -1.)] {
+        let source = SourceFile::new(
+            "verified-mark.pine",
+            format!(
+                r#"//@version=5
+strategy("verified mark", backtest_fill_limits_assumption=2)
+if bar_index == 0
+    strategy.entry("E", strategy.{direction}, qty=1, limit=100)
+    strategy.exit("X", "E", stop={stop})
+"#,
+                stop = 100. + 10. * sign
+            ),
+        );
+        let analysis = analyze_source(&source);
+        let open = 100. + sign;
+        let result = run_historical(
+            &analysis.hir.unwrap(),
+            &[bar(open), bar_ohlc(open, 103., 97., 100.)],
+        )
+        .unwrap();
+        let trades = result.strategy.unwrap().trades;
+        assert_eq!(trades.len(), 1);
+        assert_eq!(trades[0].entry_price, 100.);
+        assert!((trades[0].exit_price - (100. - sign * 0.02)).abs() < 1e-9);
+    }
 }
 
 #[test]
@@ -15175,6 +15367,160 @@ fn strategy_fill_path_order_oca_cancel_does_not_fill_stale_peer() {
 }
 
 #[test]
+fn stop_limit_uses_both_legs_and_directional_rounding_across_gaps() {
+    for (side, signal, next, expected) in [
+        ("long", 14.83, bar_ohlc(14.99, 15.39, 14., 14.52), 14.97),
+        ("short", 8.78, bar_ohlc(8.68, 10.78, 8.54, 10.68), 8.70),
+        // A gap back past the stop must wait for the actual trigger.
+        ("long", 100., bar_ohlc(97., 100., 96., 97.), 99.),
+        ("short", 100., bar_ohlc(103., 104., 100., 103.), 101.),
+    ] {
+        let source = SourceFile::new(
+            "resting.pine",
+            format!(
+                r#"//@version=5
+strategy("resting")
+if bar_index == 0
+    strategy.entry("E", strategy.{side}, qty=1, stop=close*{stop}, limit=close*{limit})
+"#,
+                stop = if side == "long" { 0.99 } else { 1.01 },
+                limit = if side == "long" { 1.01 } else { 0.99 }
+            ),
+        );
+        let analysis = analyze_source(&source);
+        let result = run_historical(&analysis.hir.unwrap(), &[bar(signal), next]).unwrap();
+        let strategy = result.strategy.unwrap();
+        assert_eq!(strategy.orders.len(), 1);
+        assert_eq!(strategy.orders[0].bar_index, 1);
+        assert!((strategy.orders[0].price - expected).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn legacy_disabled_entry_still_evaluates_history_arguments() {
+    let strategy = run_fill_path_fixture(
+        "entry_when.pine",
+        r#"//@version=5
+strategy("eager")
+strategy.entry("E", strategy.long, qty=ta.valuewhen(bar_index == 0, close, 0), limit=ta.valuewhen(bar_index == 0, low, 0), when=bar_index == 1)
+"#,
+        &[bar(8.), bar(10.), bar_ohlc(10., 11., 7., 9.)],
+    );
+    assert_eq!(strategy.orders.len(), 1);
+    assert_eq!(strategy.orders[0].bar_index, 2);
+    assert_eq!((strategy.orders[0].qty, strategy.orders[0].price), (8., 8.));
+}
+
+#[test]
+fn close_limits_use_distance_then_submission_order() {
+    for (direction, offset) in [("long", 1), ("short", -1)] {
+        let strategy = run_fill_path_fixture(
+            "close_limits.pine",
+            &format!(
+                r#"//@version=5
+strategy("close limits",process_orders_on_close=true,pyramiding=4)
+if bar_index==0
+    strategy.entry("A",strategy.{direction},qty=1,limit=close+3*{offset})
+    strategy.entry("B",strategy.{direction},qty=1,limit=close+1*{offset})
+    strategy.entry("C",strategy.{direction},qty=1,limit=close+2*{offset})
+    strategy.entry("D",strategy.{direction},qty=1,limit=close+1*{offset})
+"#
+            ),
+            &[bar(10.), bar(10.)],
+        );
+        assert_eq!(fill_path_order_ids(&strategy), vec!["B", "D", "C", "A"]);
+        assert!(
+            strategy
+                .orders
+                .iter()
+                .all(|o| o.price == 10. && o.bar_index == 0)
+        );
+    }
+}
+
+#[test]
+fn attached_exit_uses_the_entry_mark_when_its_limit_was_passed() {
+    let strategy = run_fill_path_fixture(
+        "attached_limit.pine",
+        r#"//@version=5
+strategy("attached limit",pyramiding=3)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1,limit=10)
+    strategy.exit("X","A",limit=9)
+"#,
+        &[bar(12.), bar_ohlc(12., 13., 8., 11.)],
+    );
+    assert_eq!(strategy.trades.len(), 1);
+    assert_eq!(
+        (
+            strategy.trades[0].entry_price,
+            strategy.trades[0].exit_price
+        ),
+        (10., 10.)
+    );
+}
+
+#[test]
+fn repeated_entry_at_close_extends_a_marketable_limit_but_not_a_triggered_stop() {
+    for (leg, closed, remaining) in [
+        ("limit=1", vec![1., 2., 8., 4., 16.], 0.),
+        ("stop=25", vec![1., 2., 8., 4., 4.], 12.),
+    ] {
+        let strategy = run_fill_path_fixture(
+            "repeat.pine",
+            &format!(
+                r#"//@version=5
+strategy("repeat",pyramiding=10,process_orders_on_close=true)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1,limit=19)
+    strategy.entry("B",strategy.long,qty=2,limit=20)
+if bar_index==1
+    strategy.entry("A",strategy.long,qty=4,limit=22)
+    strategy.entry("B",strategy.long,qty=8,limit=21)
+    strategy.entry("C",strategy.long,qty=16,limit=23)
+    strategy.exit("X","A",{leg})
+    strategy.exit("X","B",{leg})
+    strategy.exit("X","C",{leg})
+"#
+            ),
+            &[bar(10.), bar(12.)],
+        );
+        assert_eq!(
+            strategy.trades.iter().map(|t| t.qty).collect::<Vec<_>>(),
+            closed
+        );
+        assert_eq!(strategy.position.last().unwrap().size, remaining);
+    }
+}
+
+#[test]
+fn repricing_one_bracket_leg_preserves_the_other_legs_fifo_priority() {
+    for (price, sizes) in [(8., vec![4., 2., 1.]), (14., vec![1., 2., 1., 2., 1.])] {
+        let strategy = run_fill_path_fixture(
+            "brackets.pine",
+            r#"//@version=5
+strategy("brackets",pyramiding=4,process_orders_on_close=true)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1,limit=21)
+    strategy.entry("B",strategy.long,qty=2,limit=20)
+    strategy.entry("C",strategy.long,qty=4,limit=19)
+if bar_index<=1
+    target=bar_index==0 ? 15 : 13
+    strategy.exit("X","A",stop=9,limit=target)
+    strategy.exit("X","B",stop=9,limit=target)
+    strategy.exit("X","C",stop=9,limit=target)
+"#,
+            &[bar(10.), bar(10.), bar(price)],
+        );
+        assert_eq!(
+            strategy.trades.iter().map(|t| t.qty).collect::<Vec<_>>(),
+            sizes
+        );
+        assert_eq!(strategy.position.last().unwrap().size, 0.);
+    }
+}
+
+#[test]
 fn strategy_fill_path_stop_limit_long_fills_same_bar_after_high_first_activation() {
     let strategy = run_fill_path_fixture(
         "strategy_fill_path_stop_limit_long.pine",
@@ -15341,12 +15687,10 @@ fn strategy_fill_path_exit_oca_reduce_updates_peer_once() {
         include_str!("../../../../tests/fixtures/runtime/strategy_fill_path_exit_oca_reduce.pine"),
         &[bar(10.0), bar_ohlc(10.0, 11.0, 8.0, 9.0), bar(9.0)],
     );
-    assert_eq!(fill_path_order_ids(&strategy), vec!["EN", "TP", "SL"]);
+    assert_eq!(fill_path_order_ids(&strategy), vec!["EN", "TP"]);
     assert_eq!(strategy.orders[1].price, 10.8);
     assert_eq!(strategy.orders[1].qty, 1.0);
-    assert_eq!(strategy.orders[2].price, 8.2);
-    assert_eq!(strategy.orders[2].qty, 1.0);
-    assert_eq!(strategy.position.last().unwrap().size, 0.0);
+    assert_eq!(strategy.position.last().unwrap().size, 1.0);
 }
 
 #[test]

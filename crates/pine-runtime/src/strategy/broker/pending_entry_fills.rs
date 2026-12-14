@@ -8,6 +8,13 @@ use super::{
 use crate::runtime::strategy_path::{HistoricalPathKind, MagnifierHostGap, PathLeg};
 use std::collections::{HashMap, HashSet};
 
+struct TriggeredReversalStop {
+    trade_key: u64,
+    id: String,
+    qty: f64,
+    metadata: super::StrategyOrderMetadata,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct EntryPathTick {
     pub bar_index: usize,
@@ -77,25 +84,79 @@ impl BrokerState {
         Some(self.apply_entry_path_candidate(&winner, tick))
     }
 
+    pub(crate) fn next_order_sequence(&self) -> u64 {
+        self.order_book.next_order_sequence()
+    }
+
     pub(crate) fn take_next_gap_event(
         &mut self,
         tick: EntryPathTick,
         gap: MagnifierHostGap,
     ) -> Option<PathEventOutcome> {
+        self.take_gap_event_before(tick, gap, self.next_order_sequence())
+            .map(|(event, _)| event)
+    }
+
+    pub(crate) fn take_gap_event_before(
+        &mut self,
+        tick: EntryPathTick,
+        gap: MagnifierHostGap,
+        cutoff: u64,
+    ) -> Option<(PathEventOutcome, bool)> {
         let winner = self
             .collect_gap_candidates(tick.bar_index, gap, self.event_generation)
             .into_iter()
+            .filter(|candidate| candidate.eligible_at_mark(tick.mark, cutoff))
             .find(|candidate| candidate.observed_generation == self.event_generation)?;
-        Some(self.apply_entry_path_candidate(&winner, tick))
+        // A zero-offset stop already at the previous close can fill before
+        // the opening market batch. A trail newly activated or ratcheted
+        // at this open has already consumed the opening observation.
+        let reached_prior_stop = if self.position_size > 0.0 {
+            gap.next_open <= gap.previous_close
+        } else {
+            gap.next_open >= gap.previous_close
+        };
+        let carried_trail = winner.event_kind == BrokerCandidateEvent::ExitFill
+            && reached_prior_stop
+            && self.order_book.exits().iter().any(|exit| {
+                let PendingExitTrigger::Trailing(trail) = &exit.trigger else {
+                    return false;
+                };
+                exit.key == winner.stable_order_key
+                    && exit.last_update_bar_index < tick.bar_index
+                    && trail.spec.offset_price_distance == 0.0
+                    && trail.state
+                        == PendingTrailingState::Active {
+                            stop_price: gap.previous_close,
+                        }
+            });
+        Some((
+            self.apply_entry_path_candidate(&winner, tick),
+            carried_trail,
+        ))
     }
 
     pub(crate) fn take_next_entry_path_event(
         &mut self,
         tick: EntryPathTick,
     ) -> Option<PathEventOutcome> {
+        self.take_path_event_before(tick, self.next_order_sequence(), &(0..0))
+    }
+
+    pub(crate) fn take_path_event_before(
+        &mut self,
+        tick: EntryPathTick,
+        cutoff: u64,
+        deferred_exits: &std::ops::Range<u64>,
+    ) -> Option<PathEventOutcome> {
         let winner = self
-            .collect_path_leg_candidates_for(tick.bar_index, tick.leg, tick.path_kind)
+            .collect_path_leg_candidates_from(tick.bar_index, tick.leg, tick.path_kind, tick.mark)
             .into_iter()
+            .filter(|candidate| candidate.eligible_at_mark(tick.mark, cutoff))
+            .filter(|candidate| {
+                candidate.event_kind != BrokerCandidateEvent::ExitFill
+                    || !deferred_exits.contains(&candidate.creation_sequence)
+            })
             .find(|candidate| {
                 matches!(
                     candidate.event_kind,
@@ -164,12 +225,37 @@ impl BrokerState {
                     };
                 }
                 let before = self.public_fill_event_count();
+                // When both stops trigger on one observation, a winning
+                // entry must not cancel the already-triggered exit.
+                let stop = if pending.stop_cover > 0.0 {
+                    self.triggered_reversal_stop(
+                        &pending,
+                        None,
+                        tick.bar_index,
+                        candidate.fill_price_or_mark,
+                    )
+                } else {
+                    None
+                };
                 let _ = self.fill_pending_generic_or_entry(
                     pending,
                     tick.bar_index,
                     tick.time,
                     candidate.fill_price_or_mark,
                 );
+                if let Some(stop) = stop
+                    && self.trade_ledger.open_by_key(stop.trade_key).is_none()
+                {
+                    self.apply_generic_market_order_netting(
+                        stop.id,
+                        stop.qty,
+                        tick.bar_index,
+                        tick.time,
+                        candidate.fill_price_or_mark,
+                        stop.metadata,
+                        true,
+                    );
+                }
                 self.bump_event_generation();
                 if self.public_fill_event_count() > before {
                     PathEventOutcome::Filled {
@@ -185,6 +271,28 @@ impl BrokerState {
             _ => PathEventOutcome::Ignored {
                 mark: candidate.crossing_price,
             },
+        }
+    }
+
+    // The placement mark may already satisfy a newly submitted trail.
+    // Arm it at that mark without consuming a fill on the same observation.
+    pub(crate) fn arm_new_trails_at_close(&mut self, bar_index: usize, close: f64) {
+        let direction = if self.position_size > 0.0 {
+            super::ledger::TradeDirection::Long
+        } else if self.position_size < 0.0 {
+            super::ledger::TradeDirection::Short
+        } else {
+            return;
+        };
+        for pending in self.order_book.exits_mut().iter_mut() {
+            if pending.last_update_bar_index == bar_index
+                && let PendingExitTrigger::Trailing(trail) = &mut pending.trigger
+                && trail.state == PendingTrailingState::Inactive
+                && let super::pending_exits::PendingTrailingUpdate::Persist(next) =
+                    trail.evaluate_update_for(direction, close, close)
+            {
+                *trail = next;
+            }
         }
     }
 
@@ -233,7 +341,7 @@ impl BrokerState {
                 mark: candidate.crossing_price,
             };
         }
-        let Some(pending) = self
+        let Some(mut pending) = self
             .order_book
             .exits_mut()
             .remove_by_key(candidate.stable_order_key)
@@ -242,29 +350,41 @@ impl BrokerState {
                 mark: candidate.crossing_price,
             };
         };
-        let from_entry = pending.from_entry.clone();
-        let exit_id = pending.id.clone();
-        let target_trade_key = pending.target_trade_key;
+        let prior = self.position_size;
         let filled_qty = pending.reserved_quantity.min(self.position_size.abs());
         let before = self.public_fill_event_count();
         self.fill_pending_exit(
-            pending,
+            &mut pending,
             tick.bar_index,
             tick.time,
             candidate.fill_price_or_mark,
         );
-        self.order_book.apply_oca_after_exit_fill(
-            &exit_id,
-            &from_entry,
-            target_trade_key,
+        let grouped = self.order_book.apply_oca_after_exit_fill(
+            &pending.id,
+            &pending.from_entry,
+            pending.target_trade_key,
             filled_qty,
         );
+        let ids = self.order_book.entries_mut().release_stop_cover(
+            prior,
+            (prior - self.position_size).abs().min(filled_qty),
+            self.quantity_rules,
+        );
+        for id in &ids {
+            self.redistribute_exit_quantity(id);
+        }
         if self.position_size == 0.0 {
-            self.order_book.exits_mut().clear_all();
+            // Stop cover only identifies orders whose size changed. Other
+            // working entries can also own exits across a return to flat.
+            self.order_book.retain_exits_for_pending_entries(None, &[]);
         } else if self.close_entries_rule == pine_ir::StrategyCloseEntriesRule::Any
-            && !self.has_open_position_for_entry(&from_entry)
+            && !self.has_open_position_for_entry(&pending.from_entry)
         {
-            self.order_book.exits_mut().clear_for_entry(&from_entry);
+            self.order_book
+                .exits_mut()
+                .clear_for_entry(&pending.from_entry);
+        } else if !grouped && self.pyramiding_limit > 1 && pending.park_for_later_entries() {
+            self.order_book.replace_or_append_exit(pending);
         }
         self.debug_assert_ledger_aggregates();
         self.bump_event_generation();
@@ -295,7 +415,6 @@ impl BrokerState {
         self.debug_assert_ledger_aggregates();
         self.bump_event_generation();
         if self.public_fill_event_count() > before {
-            self.order_book.entries_mut().clear_all();
             PathEventOutcome::Filled {
                 mark: candidate.crossing_price,
                 fill_price: mark,
@@ -329,16 +448,19 @@ impl BrokerState {
         time: i64,
         fill_price: f64,
     ) {
-        loop {
-            let pending_entry = self
-                .order_book
-                .entries_mut()
-                .take_first_eligible_market_long(bar_index);
-            let Some(pending_entry) = pending_entry else {
-                break;
-            };
-            self.fill_one_pending_market_entry(pending_entry, bar_index, time, fill_price, false);
-        }
+        self.fill_market_batch(bar_index, time, fill_price, false);
+    }
+
+    pub(crate) fn has_same_bar_market_reversal(&self, bar_index: usize) -> bool {
+        self.order_book.entries().iter().any(|p| {
+            p.enforce_pyramiding
+                && p.kind == PendingEntryKind::Market
+                && p.created_bar_index == bar_index
+                && match p.direction {
+                    PendingEntryDirection::Long => self.position_size < 0.0,
+                    PendingEntryDirection::Short => self.position_size > 0.0,
+                }
+        })
     }
 
     pub(crate) fn fill_same_bar_market_entries(
@@ -347,16 +469,124 @@ impl BrokerState {
         time: i64,
         fill_price: f64,
     ) {
+        self.fill_market_batch(bar_index, time, fill_price, true);
+    }
+
+    fn fill_market_batch(&mut self, bar_index: usize, time: i64, fill_price: f64, same_bar: bool) {
+        let first_key = self.trade_ledger.next_trade_key();
+        let mut triggered = Vec::new();
         loop {
-            let pending_entry = self
-                .order_book
-                .entries_mut()
-                .take_first_same_bar_market(bar_index);
-            let Some(pending_entry) = pending_entry else {
-                break;
+            let book = self.order_book.entries_mut();
+            let pending = if same_bar {
+                book.take_first_same_bar_market(bar_index)
+            } else {
+                book.take_first_eligible_market_long(bar_index)
             };
-            self.fill_one_pending_market_entry(pending_entry, bar_index, time, fill_price, true);
+            let Some(pending) = pending else { break };
+            // Simultaneous fills are scoped to this observation, never just
+            // the bar timestamp. A later recalculation starts another batch.
+            if self.trade_ledger.next_trade_key() > first_key {
+                self.market_match = Some(super::closed_trades::MarketMatch {
+                    first_key,
+                    id: pending.id.clone(),
+                    metadata: pending.metadata.clone(),
+                });
+            }
+            let stop =
+                self.triggered_reversal_stop(&pending, Some(first_key), bar_index, fill_price);
+            self.fill_one_pending_market_entry(pending, bar_index, time, fill_price, same_bar);
+            if let Some(order) = stop
+                && self.trade_ledger.open_by_key(order.trade_key).is_none()
+            {
+                triggered.push(order);
+            }
+            self.market_match = None;
         }
+
+        // A stop already crossed at this opening observation survives
+        // the reversal. Net it after market entries on the same tick.
+        for TriggeredReversalStop {
+            id, qty, metadata, ..
+        } in triggered
+        {
+            self.market_match = Some(super::closed_trades::MarketMatch {
+                first_key,
+                id: id.clone(),
+                metadata: metadata.clone(),
+            });
+            self.apply_generic_market_order_netting(
+                id, qty, bar_index, time, fill_price, metadata, true,
+            );
+            self.market_match = None;
+        }
+    }
+
+    fn triggered_reversal_stop(
+        &self,
+        pending: &PendingEntry,
+        market_batch: Option<u64>,
+        bar_index: usize,
+        mark: f64,
+    ) -> Option<TriggeredReversalStop> {
+        if !pending.enforce_pyramiding || self.trade_ledger.open_count() == 0 {
+            return None;
+        }
+        // A market batch only carries a full exit on a paired entry.
+        // A triggered stop order can carry a partial reservation too.
+        let trade = self.trade_ledger.open_at(0)?;
+        if pending.trade_direction() == trade.direction || pending.id == trade.id {
+            return None;
+        }
+        if market_batch.is_some_and(|first_key| trade.key < first_key)
+            && !self.order_book.entries().iter().any(|p| {
+                p.enforce_pyramiding
+                    && p.kind == PendingEntryKind::Market
+                    && p.id == trade.id
+                    && p.created_bar_index == pending.created_bar_index
+            })
+        {
+            return None;
+        }
+        let exit = self.order_book.exits().iter().find(|x| {
+            if x.from_entry != trade.id
+                || x.target_trade_key.is_some_and(|key| key != trade.key)
+                || x.last_update_bar_index >= bar_index
+                || x.reserved_quantity <= 0.0
+                || (market_batch.is_some() && x.reserved_quantity < trade.quantity)
+            {
+                return false;
+            }
+            let stop = match x.trigger {
+                PendingExitTrigger::Stop(p) | PendingExitTrigger::Bracket { downside: p, .. } => p,
+                _ => return false,
+            };
+            if self.position_size > 0.0 {
+                mark <= stop
+            } else {
+                mark >= stop
+            }
+        })?;
+        let metadata = super::StrategyOrderMetadata {
+            comment: exit
+                .metadata
+                .comment_loss
+                .clone()
+                .or_else(|| exit.metadata.comment.clone()),
+            alert_message: exit
+                .metadata
+                .alert_loss
+                .clone()
+                .or_else(|| exit.metadata.alert_message.clone()),
+            disable_alert: exit.metadata.disable_alert,
+        };
+        Some(TriggeredReversalStop {
+            trade_key: trade.key,
+            id: exit.id.clone(),
+            qty: -trade
+                .direction
+                .signed_quantity(exit.reserved_quantity.min(trade.quantity)),
+            metadata,
+        })
     }
 
     pub(crate) fn fill_same_bar_limit_entries(&mut self, bar_index: usize, time: i64, close: f64) {
@@ -450,7 +680,7 @@ impl BrokerState {
                 self.order_book
                     .apply_oca_after_fill(filled_key, transaction_qty);
                 self.resolve_deferred_relative_exits_for_entry(&entry_id, bar_index);
-                self.expand_persistent_all_entry_exit_for_new_entry(bar_index);
+                self.expand_entry_exits(&entry_id, None);
             } else {
                 self.order_book.exits_mut().clear_for_entry(&entry_id);
             }
@@ -489,7 +719,7 @@ impl BrokerState {
             self.order_book
                 .apply_oca_after_fill(filled_key, transaction_qty);
             self.resolve_deferred_relative_exits_for_entry(&entry_id, bar_index);
-            self.expand_persistent_all_entry_exit_for_new_entry(bar_index);
+            self.expand_entry_exits(&entry_id, None);
         } else {
             self.order_book.exits_mut().clear_for_entry(&entry_id);
         }
@@ -725,6 +955,11 @@ impl BrokerState {
             pending_entry.kind,
             PendingEntryKind::Market | PendingEntryKind::Stop { .. }
         );
+        let price = if matches!(pending_entry.kind, PendingEntryKind::StopLimit { .. }) {
+            self.snap_fill_price(price)
+        } else {
+            price
+        };
         if !pending_entry.enforce_pyramiding {
             let signed_quantity = match pending_entry.direction {
                 PendingEntryDirection::Long => pending_entry.quantity,
@@ -767,31 +1002,33 @@ impl BrokerState {
         } else {
             EntryPyramidingMode::SameTickPriceException
         };
-        let filled = match pending_entry.direction {
-            PendingEntryDirection::Long => self.entry_long_internal(
-                EntryFill {
-                    id: entry_id.clone(),
-                    bar_index,
-                    time,
-                    price,
-                    apply_slippage,
-                    qty: filled_qty,
-                    metadata: pending_entry.metadata,
-                },
-                pyramiding_mode,
-            ),
-            PendingEntryDirection::Short => self.entry_short_internal(
-                EntryFill {
-                    id: entry_id.clone(),
-                    bar_index,
-                    time,
-                    price,
-                    apply_slippage,
-                    qty: filled_qty,
-                    metadata: pending_entry.metadata,
-                },
-                pyramiding_mode,
-            ),
+        let fill = EntryFill {
+            id: entry_id.clone(),
+            bar_index,
+            time,
+            price,
+            apply_slippage,
+            qty: filled_qty,
+            metadata: pending_entry.metadata,
+        };
+        let filled = if opposite && pending_entry.limit_placed_flat && filled_qty > 0.0 {
+            // A limit submitted while flat contains no reversal quantity.
+            // A different entry can fill first while this order is resting.
+            self.apply_order_netting_with_exit_policy(
+                fill.id,
+                -self.position_size.signum() * filled_qty,
+                bar_index,
+                time,
+                price,
+                fill.metadata,
+                apply_slippage,
+                true,
+            )
+        } else {
+            match pending_entry.direction {
+                PendingEntryDirection::Long => self.entry_long_internal(fill, pyramiding_mode),
+                PendingEntryDirection::Short => self.entry_short_internal(fill, pyramiding_mode),
+            }
         };
         if filled {
             if let Some(group) = oca_group {
@@ -802,7 +1039,10 @@ impl BrokerState {
                 .order_book
                 .apply_oca_after_fill(filled_key, transaction_qty);
             self.resolve_deferred_relative_exits_for_entry(&entry_id, bar_index);
-            self.expand_persistent_all_entry_exit_for_new_entry(bar_index);
+            self.expand_entry_exits(
+                &entry_id,
+                (!matches!(pending_entry.kind, PendingEntryKind::Market)).then_some(price),
+            );
             effects
         } else {
             self.order_book.exits_mut().clear_for_entry(&entry_id);

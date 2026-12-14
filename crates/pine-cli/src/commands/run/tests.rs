@@ -97,6 +97,53 @@ fn bar_calendar_file_drives_all_cli_run_modes() {
 }
 
 #[test]
+fn synthetic_forming_bar_fills_split_stops_before_confirmation() {
+    let base = std::env::temp_dir().join(format!("pine-cli-split-stop-{}", std::process::id()));
+    fs::create_dir_all(&base).unwrap();
+    let script = base.join("split.pine");
+    let bars = base.join("bars.csv");
+    fs::write(
+        &script,
+        r#"//@version=4
+strategy("Split stop")
+if bar_index==0
+    strategy.entry("S",strategy.short,qty=0.0635)
+    strategy.exit("X1","S",stop=1458.2,limit=1390,qty_percent=25)
+    strategy.exit("X2","S",stop=1458.2,limit=1380,qty_percent=25)
+    strategy.exit("X3","S",stop=1458.2,limit=1370)
+plot(strategy.position_size)
+plot(strategy.closedtrades)
+"#,
+    )
+    .unwrap();
+    fs::write(&bars,"time,open,high,low,close,volume\n1,1509.84,1510.49,1436.13,1448.06,100\n2,1448.34,1466.5,1410.34,1449.03,200\n").unwrap();
+    let options = parse_options(&[
+        script.display().to_string(),
+        "--bars".into(),
+        bars.display().to_string(),
+        "--chart-quantity-precision".into(),
+        "4".into(),
+        "--chart-price-grid".into(),
+        "1/100".into(),
+    ])
+    .unwrap();
+    let result = |mode| -> serde_json::Value {
+        serde_json::from_str(&run_json_with_options_in_mode(&options, mode).unwrap()).unwrap()
+    };
+    let historical = result(ExecutionMode::Batch);
+    let forming = result(ExecutionMode::RealtimeForming);
+    for path in [script, bars] {
+        fs::remove_file(path).unwrap();
+    }
+    fs::remove_dir(base).unwrap();
+    let trades = forming["strategy"]["trades"].as_array().unwrap();
+    assert_eq!(trades.len(), 3);
+    assert!(trades.iter().all(|t| t["exitPrice"] == 1458.2));
+    assert_eq!(forming["strategy"], historical["strategy"]);
+    assert_eq!(forming["plots"], historical["plots"]);
+}
+
+#[test]
 fn realtime_cli_seeds_the_known_historical_boundary() {
     let options = parse_options(&[
         workspace_path("tests/fixtures/runtime/history_boundary_guard.pine"),
@@ -2501,7 +2548,6 @@ fn runs_request_bars_integration_fixture() {
             .count()
             >= 4
     );
-    assert!(output.matches("\"values\":[null,null,100,100,100]").count() >= 2);
     assert!(output.contains(
         "\"values\":[null,null,0.15552315827194782,0.1484539238050411,0.14199940537873496]"
     ));
@@ -2511,13 +2557,11 @@ fn runs_request_bars_integration_fixture() {
     ));
     assert!(output.contains("\"values\":[null,null,21,22,23]"));
     assert!(output.contains("\"values\":[null,null,20,21,22]"));
-    assert!(output.matches("\"values\":[null,null,100,100,100]").count() >= 2);
     assert!(output.contains("\"values\":[null,null,21,21.666666666666668,22.444444444444446]"));
     assert!(output.contains("\"values\":[20,20.75,21.75,22.8125,23.875]"));
     assert!(output.contains("\"values\":[20,20.875,21.9375,23,24.03125]"));
     assert!(output.contains("\"values\":[null,1,1,1,1]"));
     assert!(output.contains("\"values\":[null,null,null,100,100]"));
-    assert!(output.contains("\"values\":[null,null,100,100,100]"));
     assert!(output.matches("\"values\":[null,null,325,325,325]").count() >= 2);
     assert!(output.matches("\"values\":[null,null,225,225,225]").count() >= 2);
     assert!(output.matches("\"values\":[null,9,9,9.16,9.4504]").count() >= 2);
@@ -2661,10 +2705,12 @@ fn runs_request_bars_integration_fixture() {
     assert!(output.contains("\"values\":[20,20.5,21.25,22.125,23.0625]"));
     assert!(output.contains("\"values\":[24,32.5,37.25,40.125,42.0625]"));
     assert!(output.contains("\"values\":[16,8.5,5.25,4.125,4.0625]"));
-    assert!(output.contains(
-        "\"values\":[null,null,26.666666666666664,26.666666666666664,26.666666666666664]"
-    ));
-    assert!(output.contains("\"values\":[null,null,1,1,1]"));
+    assert!(
+        output.contains(
+            "\"values\":[0,null,26.666666666666664,26.666666666666664,26.666666666666664]"
+        )
+    );
+    assert!(output.contains("\"values\":[1,1,1,1,1]"));
     assert!(output.contains("\"values\":[null,null,null,10,10]"));
     assert!(output.contains("\"values\":[null,null,null,0,0]"));
     assert!(output.contains("\"values\":[null,null,null,null,100]"));
@@ -2746,11 +2792,22 @@ fn runs_request_bars_integration_fixture() {
             >= 2
     );
     assert!(output.matches("\"values\":[null,null,20,21,22]").count() >= 2);
-    assert!(
-        output.contains(
-            "\"values\":[null,null,33.33333333333333,33.33333333333333,33.33333333333333]"
-        )
+    for index in [40, 163] {
+        assert_eq!(
+            parsed["plots"][index]["values"],
+            serde_json::json!([null, null, null, 100, 100])
+        );
+    }
+    assert_eq!(
+        parsed["plots"][164]["values"],
+        serde_json::json!([null, null, null, 0, 0])
     );
+    for index in [169, 170] {
+        assert_eq!(
+            parsed["plots"][index]["values"],
+            serde_json::json!([null, null, null, null, null])
+        );
+    }
     assert!(
         output
             .matches("\"values\":[null,null,null,null,150]")

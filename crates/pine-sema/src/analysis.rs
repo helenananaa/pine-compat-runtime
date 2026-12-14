@@ -167,6 +167,7 @@ fn analyze_validated_modules(
         user_method_call_results: HashSet::new(),
         expr_types: HashMap::new(),
         pure_expr_series_ids: HashMap::new(),
+        lowering_if_body: false,
         execution_scoped_series_ids: HashSet::new(),
         script_declaration: None,
         dynamic_requests: module_validation.root_policy.language.raw_version >= 6,

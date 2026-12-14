@@ -2,6 +2,69 @@ use std::collections::VecDeque;
 
 use super::*;
 
+#[test]
+fn dynamic_sma_can_recover_a_longer_suffix_on_a_missing_tick() {
+    let mut window = RollingWindowState::default();
+    for i in 0..300 {
+        window.push_dynamic_sma_for_bar(Some(i as f64), 2, i);
+    }
+    let checkpoint = window.clone();
+    window.push_dynamic_sma_for_bar(Some(999.), 1, 300);
+    window.push_dynamic_sma_for_bar(None, 300, 300);
+    assert!(window.is_ready(300));
+    assert_eq!(window.mean(300), 149.5);
+    assert_eq!(window.retained_values(), 300);
+    window.push_dynamic_sma_for_bar(Some(300.), 3, 300);
+    assert_eq!(window.mean(3), 299.);
+    assert_eq!(checkpoint.mean(2), 298.5);
+}
+
+#[test]
+fn sma_restores_roundoff_after_replacement_shrink_and_discard() {
+    let mut window = RollingWindowState::default();
+    window.push_sma_for_bar(Some(1e16), 3, 0);
+    window.push_sma_for_bar(Some(1.0), 3, 1);
+    let checkpoint = window.clone();
+    window.push_sma_for_bar(Some(0.0), 1, 2);
+    assert_eq!(window.sum, 0.0);
+    window.push_sma_for_bar(Some(-1e16), 3, 2);
+    assert_eq!(window.mean(3), 1.0 / 3.0);
+    window.discard_for_bar(2);
+    window.push_sma_for_bar(None, 2, 2);
+    assert!(window.is_ready(2));
+    assert_eq!(window.values, checkpoint.values);
+    window.push_sma_for_bar(Some(2.0), 3, 2);
+    assert_eq!(window.sum, 10_000_000_000_000_004.0);
+    window.push_sma_for_bar(Some(3.0), 3, 3);
+    assert_eq!(window.mean(3), 2.0);
+
+    let mut replay = checkpoint;
+    replay.push_sma_for_bar(Some(2.0), 3, 2);
+    replay.push_sma_for_bar(Some(3.0), 3, 3);
+    assert_eq!(window, replay);
+}
+
+#[test]
+fn missing_sma_replacement_restores_evicted_values_before_the_next_tick() {
+    let mut window = RollingWindowState::default();
+    window.push_sma_for_bar(Some(10.), 2, 0);
+    window.push_sma_for_bar(Some(20.), 2, 1);
+    window.push_sma_for_bar(Some(50.), 2, 2);
+    assert_eq!(window.mean(2), 35.);
+    window.push_sma_for_bar(None, 2, 2);
+    window.push_sma_for_bar(None, 2, 2);
+    assert!(window.is_ready(2));
+    assert_eq!(window.mean(2), 15.);
+    window.push_sma_for_bar(Some(30.), 2, 2);
+    assert_eq!(window.mean(2), 25.);
+    for bar in 3..100 {
+        window.push_sma_for_bar(None, 2, bar);
+    }
+    window.push_sma_for_bar(Some(0.), 2, 100);
+    assert_eq!(window.mean(2), 15.);
+    assert_eq!(window.na_count, 0);
+}
+
 fn bits(value: f64) -> u64 {
     value.to_bits()
 }

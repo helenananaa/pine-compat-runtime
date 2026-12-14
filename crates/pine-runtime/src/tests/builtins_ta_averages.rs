@@ -34,6 +34,51 @@ plot(ma)
 }
 
 #[test]
+fn sma_cross_distinguishes_a_plateau_from_a_one_ulp_reversal() {
+    let source = SourceFile::new(
+        "test.pine",
+        r#"indicator("SMA cross")
+k = ta.sma(close, 3)
+d = ta.sma(k, 3)
+plot(k)
+plot(d)
+plot(ta.crossover(d, k) ? 1 : 0)
+plot(ta.crossunder(d, k) ? 1 : 0)
+"#,
+    );
+    let hir = analyze_source(&source).hir.expect("HIR");
+    // Two short sequences of unsmoothed oscillator samples from native
+    // probes. The ordinary display precision hides both boundaries.
+    let samples = [
+        76.24337562796902,
+        67.58801164184595,
+        99.99999999999999,
+        100.0,
+        99.09388081010745,
+        100.0,
+        100.0,
+        100.0,
+        88.20939176840542,
+        100.0,
+        100.0,
+        99.99999999999999,
+        88.36795580802088,
+        100.0,
+        100.00000000000001,
+        73.58229797048674,
+    ];
+    let result = run_historical(&hir, &samples.map(bar)).expect("runtime result");
+    let value = |plot: usize, index: usize| result.plots[plot].values[index].as_f64().unwrap();
+    assert_eq!(value(0, 6), 99.69796027003582);
+    assert_eq!(value(1, 6), value(0, 6));
+    assert_eq!(value(2, 6), 0.0);
+    assert_eq!(value(0, 14), 96.12265193600696);
+    assert_eq!(value(1, 14), 96.12265193600695);
+    assert_eq!(value(3, 14), 1.0);
+    assert_eq!(value(2, 15), 1.0);
+}
+
+#[test]
 fn runs_sma_with_computed_integer_length() {
     let source = SourceFile::new(
         "test.pine",

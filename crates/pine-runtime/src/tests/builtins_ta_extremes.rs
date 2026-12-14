@@ -976,23 +976,74 @@ plot(invalid)
     let bars = vec![bar(1.0), bar(5.0), bar(2.0), bar(8.0)];
     let result = run_historical(&analysis.hir.expect("HIR"), &bars).expect("runtime result");
 
-    assert_eq!(result.plots[0].values[0], PineValue::Na);
-    assert_eq!(result.plots[0].values[1], PineValue::Na);
-    assert_values_close(&result.plots[0].values[2..], &[200.0 / 3.0, 100.0]);
-    assert_eq!(result.plots[1].values[0], PineValue::Na);
-    assert_eq!(result.plots[1].values[1], PineValue::Na);
-    assert_values_close(&result.plots[1].values[2..], &[200.0 / 3.0, 100.0 / 3.0]);
-    assert_eq!(result.plots[2].values[0], PineValue::Na);
-    assert_eq!(result.plots[2].values[1], PineValue::Na);
-    assert_values_close(&result.plots[2].values[2..], &[100.0, 100.0]);
-    assert_eq!(result.plots[3].values[0], PineValue::Na);
-    assert_eq!(result.plots[3].values[1], PineValue::Na);
-    assert_values_close(&result.plots[3].values[2..3], &[200.0 / 3.0]);
-    assert_eq!(result.plots[3].values[3], PineValue::Na);
-    assert_eq!(result.plots[4].values[0], PineValue::Na);
-    assert_eq!(result.plots[4].values[1], PineValue::Na);
-    assert_eq!(result.plots[4].values[2], PineValue::Na);
+    for plot in &result.plots {
+        assert_eq!(
+            plot.values[..3],
+            [PineValue::Na, PineValue::Na, PineValue::Na]
+        );
+    }
+    assert_values_close(&result.plots[0].values[3..], &[100.]);
+    assert_values_close(&result.plots[1].values[3..], &[100. / 3.]);
+    assert_values_close(&result.plots[2].values[3..], &[100.]);
+    assert_values_close(&result.plots[3].values[3..], &[0.]);
     assert_eq!(result.plots[4].values[3], PineValue::Na);
+}
+
+#[test]
+fn percentrank_uses_prior_slots_across_gaps_length_changes_and_replacements() {
+    for version in [5, 6] {
+        let source = SourceFile::new(
+            "rank.pine",
+            format!(
+                r#"//@version={version}
+indicator("previous samples")
+x = close < 0 ? na : close
+plot(ta.percentrank(x, 1))
+plot(ta.percentrank(x, 3))
+plot(ta.percentrank(length=bar_index % 2 == 0 ? 2 : 5, source=x))
+"#
+            ),
+        );
+        let analysis = analyze_source(&source);
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        let program = analysis.hir.unwrap();
+        let bars = [0., 1., 2., 3., -1., -1., 2., 3., 0., 1.]
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| Bar {
+                time: i as i64 * 60_000,
+                ..bar(c)
+            })
+            .collect::<Vec<_>>();
+        let result = run_historical(&program, &bars).unwrap();
+        assert_eq!(result.plots[0].values[0], PineValue::Na);
+        assert_values_close(
+            &result.plots[0].values[1..],
+            &[100., 100., 100., 0., 0., 0., 100., 0., 100.],
+        );
+        assert_values_close(
+            &result.plots[1].values[3..],
+            &[100., 0., 0., 0., 100. / 3., 0., 100. / 3.],
+        );
+        assert_eq!(result.plots[2].values[3], PineValue::Na);
+        assert_values_close(&result.plots[2].values[4..], &[0., 0., 0., 60., 0., 20.]);
+        let mut rt = RealtimeRuntime::new(&program);
+        for input in bars {
+            for c in [9., -1.] {
+                rt.update(BarUpdate::forming(Bar {
+                    time: input.time,
+                    ..bar(c)
+                }))
+                .unwrap();
+            }
+            rt.update(BarUpdate::confirmed(input)).unwrap();
+        }
+        assert_eq!(rt.result(), result);
+    }
 }
 
 #[test]

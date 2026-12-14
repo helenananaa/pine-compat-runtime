@@ -96,7 +96,11 @@ fn mixed_generic_and_combined_reservations_cover_each_trade_once() {
                             percent,
                         );
                         place_protection(&mut broker, ExitQuantityRequest::Full);
-                        let mut generic = total / 4.0;
+                        let mut generic = if !percent && rule == StrategyCloseEntriesRule::Fifo {
+                            sizes.iter().map(|size| size.min(total / 4.0)).sum::<f64>()
+                        } else {
+                            total / 4.0
+                        };
                         let expected = sizes
                             .iter()
                             .map(|size| {
@@ -254,7 +258,7 @@ fn shared_peer_oca_reservations_preserve_distinct_trade_footprints() {
         for (index, (key, quantity)) in keys.into_iter().zip([1.0, 0.5]).enumerate() {
             broker.place_combined_exit_for_trade(
                 format!("peer-{index}"),
-                key,
+                combined_exits::CombinedExitTarget::Trade(key),
                 protection_spec(),
                 ExitQuantityRequest::Fixed(quantity),
                 1,

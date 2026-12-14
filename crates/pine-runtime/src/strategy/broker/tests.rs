@@ -1602,7 +1602,7 @@ fn trade_ledger_assigns_stable_open_trade_keys() {
 
     let allocations = ledger.allocate_exit_fifo(Some("A"), 1.0);
     assert_eq!(allocations[0].trade_key, 0);
-    ledger.apply_allocations(&allocations);
+    ledger.apply_allocations(&allocations, Default::default(), None);
 
     assert!(ledger.open_by_key(0).is_none());
     assert_eq!(
@@ -1639,7 +1639,7 @@ fn trade_ledger_allocates_specific_open_trade_key() {
         }]
     );
 
-    ledger.apply_allocations(&allocations);
+    ledger.apply_allocations(&allocations, Default::default(), None);
 
     assert_eq!(ledger.open_quantity_for_key(0), 1.0);
     assert_eq!(ledger.open_quantity_for_key(1), 0.5);
@@ -1887,7 +1887,7 @@ fn close_entries_rule_any_internal_omitted_exit_stays_fifo() {
     assert!(broker.entry_long("newer".to_owned(), 1, 20, 110.0, 2.0));
 
     broker.fill_pending_exit(
-        PendingExit {
+        &mut PendingExit {
             key: InternalOrderKey(0),
             id: "X".to_owned(),
             from_entry: String::new(),
@@ -1942,7 +1942,7 @@ fn close_entries_rule_any_internal_exit_from_entry_uses_exact_short_entry_id_all
     assert!(broker.entry_short("target".to_owned(), 1, 20, 110.0, 2.0));
 
     broker.fill_pending_exit(
-        PendingExit {
+        &mut PendingExit {
             key: InternalOrderKey(0),
             id: "X".to_owned(),
             from_entry: "target".to_owned(),
@@ -2001,7 +2001,7 @@ fn close_entries_rule_any_internal_partial_exit_same_short_id_preserves_ledger_o
     assert!(broker.entry_short("S".to_owned(), 1, 20, 110.0, 3.0));
 
     broker.fill_pending_exit(
-        PendingExit {
+        &mut PendingExit {
             key: InternalOrderKey(0),
             id: "X".to_owned(),
             from_entry: "S".to_owned(),
@@ -2060,7 +2060,7 @@ fn close_entries_rule_any_internal_exit_from_entry_uses_exact_entry_id_allocatio
     assert!(broker.entry_long("target".to_owned(), 1, 20, 110.0, 2.0));
 
     broker.fill_pending_exit(
-        PendingExit {
+        &mut PendingExit {
             key: InternalOrderKey(0),
             id: "X".to_owned(),
             from_entry: "target".to_owned(),
@@ -2110,7 +2110,7 @@ fn trade_ledger_applies_allocations_and_rebuilds_net_position() {
     ledger.append_open_trade_for_test(ledger_open_trade("C", 3.0, 120.0, 12.0));
 
     let allocations = ledger.allocate_exit_fifo(None, 3.0);
-    ledger.apply_allocations(&allocations);
+    ledger.apply_allocations(&allocations, Default::default(), None);
 
     let mut expected = ledger_open_trade("C", 3.0, 120.0, 12.0);
     expected.key = 2;
@@ -2805,6 +2805,8 @@ fn pending_market_entry_records_internal_order_without_public_fill() {
             direction: PendingEntryDirection::Long,
             kind: PendingEntryKind::Market,
             quantity: 2.0,
+            stop_cover: 0.0,
+            limit_placed_flat: false,
             same_bar_percent_of_equity: None,
             created_bar_index: 0,
             metadata: StrategyOrderMetadata::default(),
@@ -2836,6 +2838,8 @@ fn pending_market_entry_replaces_same_id_without_public_fill() {
             direction: PendingEntryDirection::Long,
             kind: PendingEntryKind::Market,
             quantity: 3.0,
+            stop_cover: 0.0,
+            limit_placed_flat: false,
             same_bar_percent_of_equity: None,
             created_bar_index: 1,
             metadata: StrategyOrderMetadata::default(),
@@ -3331,6 +3335,79 @@ fn margin_call_partially_liquidates_long_position() {
 }
 
 #[test]
+fn margin_call_retires_only_closed_trade_targets_and_caps_reservations() {
+    let mut broker = margin_broker(165.0, 25.0);
+    broker.pyramiding_limit = 2;
+    assert!(broker.entry_long("A".into(), 0, 10, 4.0, 40.0));
+    assert!(broker.entry_long("B".into(), 1, 20, 4.0, 60.0));
+    broker.place_exit_limit("XA".into(), "A".into(), 6.0, 1);
+    broker.place_exit_limit("XB".into(), "B".into(), 6.0, 1);
+    assert_eq!(pending_exit_ids(&broker), ["XA", "XB"]);
+
+    // FIFO liquidates all 40 of A and 12 of B.
+    broker.evaluate_margin_call_long(2, 30, 3.0);
+    assert_eq!(broker.position_size, 48.0);
+    assert_eq!(pending_exit_ids(&broker), ["XB"]);
+    assert_eq!(
+        broker
+            .order_book
+            .exits()
+            .current()
+            .unwrap()
+            .reserved_quantity,
+        48.0
+    );
+    broker.evaluate_pending_exits(3, 40, 6.0, 4.0);
+    assert_eq!(broker.trades.last().unwrap().exit_id, "XB");
+    assert_eq!(broker.position_size, 0.0);
+}
+
+#[test]
+fn margin_call_removes_per_trade_exits_and_deferred_template_when_flat() {
+    let mut broker = margin_broker(165.0, 25.0);
+    broker.pyramiding_limit = 2;
+    for qty in [40.0, 60.0] {
+        assert!(broker.entry_long("L".into(), 0, 10, 4.0, qty));
+    }
+    broker.place_combined_exit(
+        "X".into(),
+        String::new(),
+        combined_exits::CombinedExitSpec {
+            stop: None,
+            limit: Some(6.0),
+            profit: Some(300.0),
+            loss: None,
+            trail_price: None,
+            trail_points: None,
+            trail_offset: None,
+            mintick: 0.01,
+            compare_relative: true,
+        },
+        ExitQuantityRequest::Full,
+        0,
+        StrategyExitMetadata::default(),
+    );
+    assert_eq!(pending_exit_count(&broker), 2);
+    assert_eq!(deferred_relative_exit_count(&broker), 1);
+    broker.evaluate_margin_call_long(1, 20, 3.0);
+    assert_eq!(pending_exit_count(&broker), 1);
+    assert_eq!(
+        broker
+            .order_book
+            .exits()
+            .current()
+            .unwrap()
+            .reserved_quantity,
+        48.0
+    );
+    assert_eq!(deferred_relative_exit_count(&broker), 1);
+    broker.evaluate_margin_call_long(2, 30, 2.0);
+    assert_eq!(broker.position_size, 0.0);
+    assert_eq!(pending_exit_count(&broker), 0);
+    assert_eq!(deferred_relative_exit_count(&broker), 0);
+}
+
+#[test]
 fn margin_call_clamps_to_full_long_position() {
     let mut broker = margin_broker(100.0, 25.0);
     assert!(broker.entry_long("L".to_owned(), 1, 20, 4.0, 100.0));
@@ -3517,6 +3594,23 @@ fn pending_limit_entry_rejects_invalid_price() {
     assert!(broker.orders.is_empty());
     assert_eq!(broker.diagnostics.len(), 1);
     assert_eq!(broker.diagnostics[0].code, "E_STRATEGY_PRICE");
+}
+
+#[test]
+fn entry_limits_round_to_the_favorable_tick_before_matching() {
+    let mut buy = BrokerState::new(100_000.0).with_price_tick(0.01);
+    buy.place_pending_limit_long_entry("B".into(), 1.0, 17.579, 0);
+    buy.fill_pending_limit_long_entries(1, 10, 17.575);
+    assert!(buy.orders.is_empty());
+    buy.fill_pending_limit_long_entries(2, 20, 17.57);
+    assert_eq!(buy.orders[0].price, 17.57);
+
+    let mut sell = BrokerState::new(100_000.0).with_price_tick(0.01);
+    sell.place_pending_limit_short_entry("S".into(), 1.0, 15.051, 0);
+    sell.fill_pending_limit_short_entries(1, 10, 15.055);
+    assert!(sell.orders.is_empty());
+    sell.fill_pending_limit_short_entries(2, 20, 15.06);
+    assert_eq!(sell.orders[0].price, 15.06);
 }
 
 #[test]
@@ -3802,6 +3896,32 @@ fn pending_market_entry_allows_attached_stop_exit_without_public_fill() {
     assert!(broker.position.is_empty());
     assert_eq!(broker.position_size, 0.0);
     assert!(broker.diagnostics.is_empty());
+}
+
+#[test]
+fn renewed_exit_gets_fresh_priority_only_after_entry_cancellation() {
+    let mut broker = BrokerState::new(100_000.);
+    broker.place_pending_limit_long_entry("L".into(), 1., 90., 0);
+    broker.place_exit_stop("X".into(), "L".into(), 80., 0);
+    let original = broker.pending_exit_by_identity("X", "L").unwrap().key;
+    broker.place_pending_limit_long_entry("L".into(), 1., 91., 1);
+    broker.place_exit_stop("X".into(), "L".into(), 81., 1);
+    assert_eq!(
+        broker.pending_exit_by_identity("X", "L").unwrap().key,
+        original
+    );
+
+    broker.cancel_pending_order("L");
+    broker.place_pending_limit_long_entry("L".into(), 1., 91., 2);
+    let entry = broker.order_book.entries().find_by_id("L").unwrap().key;
+    // Reusing the ID keeps the attachment until the exit is resubmitted.
+    assert_eq!(
+        broker.pending_exit_by_identity("X", "L").unwrap().key,
+        original
+    );
+    broker.place_exit_stop("X".into(), "L".into(), 81., 2);
+    assert!(broker.pending_exit_by_identity("X", "L").unwrap().key.0 > entry.0);
+    assert_eq!(pending_exit_count(&broker), 1);
 }
 
 #[test]
@@ -4942,12 +5062,28 @@ fn place_exit_while_long_records_pending_stop() {
 }
 
 #[test]
-fn place_exit_replaces_existing_pending_stop() {
+fn second_stop_waits_for_cancellation_of_first() {
     let mut broker = broker_with_long_entry();
 
     broker.place_exit_stop("XL".to_owned(), "L".to_owned(), 95.0, 0);
     broker.place_exit_stop("XL2".to_owned(), "L".to_owned(), 90.0, 1);
 
+    assert_eq!(pending_exit_ids(&broker), ["XL", "XL2"]);
+    assert_eq!(
+        broker
+            .pending_exit_by_identity("XL", "L")
+            .unwrap()
+            .reserved_quantity,
+        2.0
+    );
+    assert_eq!(
+        broker
+            .pending_exit_by_identity("XL2", "L")
+            .unwrap()
+            .reserved_quantity,
+        0.0
+    );
+    broker.cancel_pending_order("XL");
     assert_eq!(pending_exit_count(&broker), 1);
     assert!(broker.pending_exit_by_identity("XL", "L").is_none());
     assert!(broker.pending_exit_by_identity("XL2", "L").is_some());
@@ -4970,12 +5106,28 @@ fn place_exit_replaces_existing_pending_stop() {
 }
 
 #[test]
-fn omitted_quantity_single_trigger_with_new_identity_replaces_instead_of_appending() {
+fn omitted_quantity_single_trigger_waits_behind_first_id() {
     let mut broker = broker_with_long_entry();
 
     broker.place_exit_stop("XS".to_owned(), "L".to_owned(), 95.0, 0);
     broker.place_exit_limit("XL".to_owned(), "L".to_owned(), 110.0, 1);
 
+    assert_eq!(pending_exit_ids(&broker), ["XS", "XL"]);
+    assert_eq!(
+        broker
+            .pending_exit_by_identity("XS", "L")
+            .unwrap()
+            .reserved_quantity,
+        2.0
+    );
+    assert_eq!(
+        broker
+            .pending_exit_by_identity("XL", "L")
+            .unwrap()
+            .reserved_quantity,
+        0.0
+    );
+    broker.cancel_pending_order("XS");
     assert_eq!(pending_exit_count(&broker), 1);
     assert!(broker.pending_exit_by_identity("XS", "L").is_none());
     assert_eq!(pending_exit_ids(&broker), vec!["XL"]);
@@ -5215,17 +5367,22 @@ fn new_fixed_exit_clamps_to_remaining_unreserved_quantity() {
 }
 
 #[test]
-fn fixed_exit_with_no_unreserved_quantity_is_rejected() {
+fn fixed_exit_waits_for_released_quantity() {
     let mut broker = broker_with_long_entry();
     broker.place_exit_stop_qty("XS1".to_owned(), "L".to_owned(), 95.0, 1.0, 0);
     broker.place_exit_stop_qty("XS2".to_owned(), "L".to_owned(), 94.0, 1.0, 0);
 
     broker.place_exit_stop_qty("XS3".to_owned(), "L".to_owned(), 93.0, 0.5, 0);
 
-    assert_eq!(pending_exit_ids(&broker), vec!["XS1", "XS2"]);
-    assert!(broker.pending_exit_by_identity("XS3", "L").is_none());
-    assert_eq!(broker.diagnostics.len(), 1);
-    assert_eq!(broker.diagnostics[0].code, "E_STRATEGY_EXIT_QTY");
+    assert_eq!(pending_exit_count(&broker), 3);
+    let waiting = broker.pending_exit_by_identity("XS3", "L").unwrap();
+    assert_eq!(waiting.reserved_quantity, 0.0);
+    assert!(!broker.pending_exit_has_position(waiting));
+    broker.cancel_pending_order("XS1");
+    let ready = broker.pending_exit_by_identity("XS3", "L").unwrap();
+    assert_eq!(ready.reserved_quantity, 0.5);
+    assert!(broker.pending_exit_has_position(ready));
+    assert!(broker.diagnostics.is_empty());
 }
 
 #[test]
@@ -5326,17 +5483,22 @@ fn over_100_percent_exit_reserves_remaining_unreserved_quantity() {
 }
 
 #[test]
-fn percent_exit_with_no_unreserved_quantity_is_rejected() {
+fn percent_exit_waits_for_released_quantity() {
     let mut broker = broker_with_long_entry();
     broker.place_exit_stop_qty_percent("XP1".to_owned(), "L".to_owned(), 95.0, 50.0, 0);
     broker.place_exit_stop_qty_percent("XP2".to_owned(), "L".to_owned(), 94.0, 50.0, 0);
 
     broker.place_exit_stop_qty_percent("XP3".to_owned(), "L".to_owned(), 93.0, 25.0, 0);
 
-    assert_eq!(pending_exit_ids(&broker), vec!["XP1", "XP2"]);
-    assert!(broker.pending_exit_by_identity("XP3", "L").is_none());
-    assert_eq!(broker.diagnostics.len(), 1);
-    assert_eq!(broker.diagnostics[0].code, "E_STRATEGY_EXIT_QTY");
+    assert_eq!(pending_exit_count(&broker), 3);
+    let waiting = broker.pending_exit_by_identity("XP3", "L").unwrap();
+    assert_eq!(waiting.reserved_quantity, 0.0);
+    assert!(!broker.pending_exit_has_position(waiting));
+    broker.cancel_pending_order("XP1");
+    let ready = broker.pending_exit_by_identity("XP3", "L").unwrap();
+    assert_eq!(ready.reserved_quantity, 0.5);
+    assert!(broker.pending_exit_has_position(ready));
+    assert!(broker.diagnostics.is_empty());
 }
 
 #[test]
@@ -5450,7 +5612,7 @@ fn partial_close_keeps_exits_placed_without_from_entry() {
 }
 
 #[test]
-fn omitted_quantity_exit_replaces_explicit_reservation_pool() {
+fn omitted_quantity_reserves_only_the_remainder_of_explicit_pool() {
     let mut broker = broker_with_long_entry();
     broker.place_exit_stop_qty("XS".to_owned(), "L".to_owned(), 95.0, 0.5, 0);
     broker.place_exit_bracket_qty("XB".to_owned(), "L".to_owned(), 94.0, 110.0, 0.75, 0);
@@ -5468,41 +5630,26 @@ fn omitted_quantity_exit_replaces_explicit_reservation_pool() {
 
     broker.place_exit_limit("XFULL".to_owned(), "L".to_owned(), 111.0, 1);
 
-    assert_eq!(pending_exit_count(&broker), 1);
-    assert!(broker.pending_exit_by_identity("XS", "L").is_none());
-    assert!(broker.pending_exit_by_identity("XB", "L").is_none());
-    assert!(broker.pending_exit_by_identity("XT", "L").is_none());
-    assert_eq!(pending_exit_ids(&broker), vec!["XFULL"]);
-    assert_eq!(
-        broker.pending_exit().cloned(),
-        Some(PendingExit {
-            key: InternalOrderKey(0),
-            id: "XFULL".to_owned(),
-            from_entry: "L".to_owned(),
-            target_trade_key: None,
-            trigger: PendingExitTrigger::Limit(111.0),
-            quantity: PendingExitQuantity::Full,
-            reserved_quantity: 2.0,
-            multiple_reservation: false,
-            last_update_bar_index: 1,
-            metadata: StrategyExitMetadata::default(),
-        })
-    );
+    assert_eq!(pending_exit_ids(&broker), ["XS", "XB", "XT", "XFULL"]);
+    let full = broker.pending_exit_by_identity("XFULL", "L").unwrap();
+    assert_eq!(full.quantity, PendingExitQuantity::Full);
+    assert_eq!(full.reserved_quantity, 0.25);
+    assert_eq!(full.trigger, PendingExitTrigger::Limit(111.0));
+    assert_eq!(full.last_update_bar_index, 1);
     assert!(broker.diagnostics.is_empty());
 }
 
 #[test]
-fn explicit_reservation_after_omitted_quantity_replaces_full_then_appends_supported_reservations() {
+fn cancelling_full_exit_releases_waiting_fixed_exits_in_order() {
     let mut broker = broker_with_long_entry();
     broker.place_exit_stop("XFULL".to_owned(), "L".to_owned(), 95.0, 0);
 
     broker.place_exit_stop_qty("XS".to_owned(), "L".to_owned(), 94.0, 0.5, 1);
 
-    assert_eq!(pending_exit_count(&broker), 1);
-    assert!(broker.pending_exit_by_identity("XFULL", "L").is_none());
+    assert_eq!(pending_exit_ids(&broker), ["XFULL", "XS"]);
     let first_explicit = broker.pending_exit_by_identity("XS", "L").unwrap();
     assert_eq!(first_explicit.quantity, PendingExitQuantity::Fixed(0.5));
-    assert_eq!(first_explicit.reserved_quantity, 0.5);
+    assert_eq!(first_explicit.reserved_quantity, 0.0);
     assert!(first_explicit.multiple_reservation);
 
     broker.place_exit_bracket_qty("XB".to_owned(), "L".to_owned(), 93.0, 110.0, 0.75, 1);
@@ -5518,6 +5665,17 @@ fn explicit_reservation_after_omitted_quantity_replaces_full_then_appends_suppor
         1,
     );
 
+    assert_eq!(pending_exit_ids(&broker), ["XFULL", "XS", "XB", "XT"]);
+    for id in ["XS", "XB", "XT"] {
+        assert_eq!(
+            broker
+                .pending_exit_by_identity(id, "L")
+                .unwrap()
+                .reserved_quantity,
+            0.0
+        );
+    }
+    broker.cancel_pending_order("XFULL");
     assert_eq!(pending_exit_count(&broker), 3);
     assert_eq!(pending_exit_ids(&broker), vec!["XS", "XB", "XT"]);
     assert_eq!(
@@ -6668,12 +6826,28 @@ fn changed_repeated_trailing_replaces_spec_and_delays_eligibility() {
 }
 
 #[test]
-fn omitted_quantity_trailing_with_new_identity_replaces_and_resets_eligibility() {
+fn omitted_quantity_trailing_waits_behind_first_id() {
     let mut broker = broker_with_long_entry();
 
     broker.place_exit_trail_price("XT1".to_owned(), "L".to_owned(), 105.0, 4.0, 0.5, 0);
     broker.place_exit_trail_price("XT2".to_owned(), "L".to_owned(), 106.0, 6.0, 0.5, 1);
 
+    assert_eq!(pending_exit_ids(&broker), ["XT1", "XT2"]);
+    assert_eq!(
+        broker
+            .pending_exit_by_identity("XT1", "L")
+            .unwrap()
+            .reserved_quantity,
+        2.0
+    );
+    assert_eq!(
+        broker
+            .pending_exit_by_identity("XT2", "L")
+            .unwrap()
+            .reserved_quantity,
+        0.0
+    );
+    broker.cancel_pending_order("XT1");
     assert_eq!(pending_exit_count(&broker), 1);
     assert!(broker.pending_exit_by_identity("XT1", "L").is_none());
     assert_eq!(pending_exit_ids(&broker), vec!["XT2"]);
@@ -6905,7 +7079,7 @@ fn fixed_qty_trailing_reservation_clamps_to_remaining_unreserved_quantity() {
 }
 
 #[test]
-fn fixed_qty_trailing_with_no_unreserved_quantity_is_rejected() {
+fn fixed_qty_trailing_waits_for_released_quantity() {
     let mut broker = broker_with_long_entry();
 
     broker.place_exit_trail_price_qty(
@@ -6942,10 +7116,15 @@ fn fixed_qty_trailing_with_no_unreserved_quantity_is_rejected() {
         0,
     );
 
-    assert_eq!(pending_exit_count(&broker), 2);
-    assert!(broker.pending_exit_by_identity("XT3", "L").is_none());
-    assert_eq!(broker.diagnostics.len(), 1);
-    assert_eq!(broker.diagnostics[0].code, "E_STRATEGY_EXIT_QTY");
+    assert_eq!(pending_exit_count(&broker), 3);
+    let waiting = broker.pending_exit_by_identity("XT3", "L").unwrap();
+    assert_eq!(waiting.reserved_quantity, 0.0);
+    assert!(!broker.pending_exit_has_position(waiting));
+    broker.cancel_pending_order("XT1");
+    let ready = broker.pending_exit_by_identity("XT3", "L").unwrap();
+    assert_eq!(ready.reserved_quantity, 0.5);
+    assert!(broker.pending_exit_has_position(ready));
+    assert!(broker.diagnostics.is_empty());
 }
 
 #[test]
@@ -7240,7 +7419,7 @@ fn over_100_percent_trailing_reserves_remaining_unreserved_quantity() {
 }
 
 #[test]
-fn percent_trailing_with_no_unreserved_quantity_is_rejected() {
+fn percent_trailing_waits_for_released_quantity() {
     let mut broker = broker_with_long_entry();
 
     broker.place_exit_trail_price_qty_percent(
@@ -7277,10 +7456,15 @@ fn percent_trailing_with_no_unreserved_quantity_is_rejected() {
         0,
     );
 
-    assert_eq!(pending_exit_count(&broker), 2);
-    assert!(broker.pending_exit_by_identity("XT3", "L").is_none());
-    assert_eq!(broker.diagnostics.len(), 1);
-    assert_eq!(broker.diagnostics[0].code, "E_STRATEGY_EXIT_QTY");
+    assert_eq!(pending_exit_count(&broker), 3);
+    let waiting = broker.pending_exit_by_identity("XT3", "L").unwrap();
+    assert_eq!(waiting.reserved_quantity, 0.0);
+    assert!(!broker.pending_exit_has_position(waiting));
+    broker.cancel_pending_order("XT1");
+    let ready = broker.pending_exit_by_identity("XT3", "L").unwrap();
+    assert_eq!(ready.reserved_quantity, 0.5);
+    assert!(broker.pending_exit_has_position(ready));
+    assert!(broker.diagnostics.is_empty());
 }
 
 #[test]
@@ -7684,12 +7868,28 @@ fn changed_repeated_bracket_replaces_price_and_delays_eligibility() {
 }
 
 #[test]
-fn omitted_quantity_bracket_with_new_identity_replaces_instead_of_appending() {
+fn omitted_quantity_bracket_waits_behind_first_id() {
     let mut broker = broker_with_long_entry();
 
     broker.place_exit_bracket("XB1".to_owned(), "L".to_owned(), 95.0, 110.0, 0);
     broker.place_exit_bracket("XB2".to_owned(), "L".to_owned(), 94.0, 111.0, 1);
 
+    assert_eq!(pending_exit_ids(&broker), ["XB1", "XB2"]);
+    assert_eq!(
+        broker
+            .pending_exit_by_identity("XB1", "L")
+            .unwrap()
+            .reserved_quantity,
+        2.0
+    );
+    assert_eq!(
+        broker
+            .pending_exit_by_identity("XB2", "L")
+            .unwrap()
+            .reserved_quantity,
+        0.0
+    );
+    broker.cancel_pending_order("XB1");
     assert_eq!(pending_exit_count(&broker), 1);
     assert!(broker.pending_exit_by_identity("XB1", "L").is_none());
     assert_eq!(pending_exit_ids(&broker), vec!["XB2"]);
@@ -7715,17 +7915,17 @@ fn omitted_quantity_bracket_with_new_identity_replaces_instead_of_appending() {
 }
 
 #[test]
-fn single_trigger_and_bracket_replace_each_other_and_reset_eligibility() {
+fn same_id_single_trigger_and_bracket_replace_each_other_and_reset_eligibility() {
     let mut broker = broker_with_long_entry();
 
-    broker.place_exit_stop("XS".to_owned(), "L".to_owned(), 95.0, 0);
-    broker.place_exit_bracket("XB".to_owned(), "L".to_owned(), 95.0, 110.0, 1);
+    broker.place_exit_stop("X".to_owned(), "L".to_owned(), 95.0, 0);
+    broker.place_exit_bracket("X".to_owned(), "L".to_owned(), 95.0, 110.0, 1);
 
     assert_eq!(
         broker.pending_exit().cloned(),
         Some(PendingExit {
             key: InternalOrderKey(0),
-            id: "XB".to_owned(),
+            id: "X".to_owned(),
             from_entry: "L".to_owned(),
             target_trade_key: None,
             trigger: PendingExitTrigger::Bracket {
@@ -7740,13 +7940,13 @@ fn single_trigger_and_bracket_replace_each_other_and_reset_eligibility() {
         })
     );
 
-    broker.place_exit_limit("XL".to_owned(), "L".to_owned(), 111.0, 2);
+    broker.place_exit_limit("X".to_owned(), "L".to_owned(), 111.0, 2);
 
     assert_eq!(
         broker.pending_exit().cloned(),
         Some(PendingExit {
             key: InternalOrderKey(0),
-            id: "XL".to_owned(),
+            id: "X".to_owned(),
             from_entry: "L".to_owned(),
             target_trade_key: None,
             trigger: PendingExitTrigger::Limit(111.0),
@@ -7930,15 +8130,20 @@ fn fixed_qty_bracket_reservation_clamps_to_remaining_unreserved_quantity() {
 }
 
 #[test]
-fn fixed_qty_bracket_with_no_unreserved_quantity_is_rejected() {
+fn fixed_qty_bracket_waits_for_released_quantity() {
     let mut broker = broker_with_long_entry();
     broker.place_exit_bracket_qty("XB1".to_owned(), "L".to_owned(), 95.0, 110.0, 2.0, 0);
     broker.place_exit_bracket_qty("XB2".to_owned(), "L".to_owned(), 96.0, 111.0, 0.5, 0);
 
-    assert_eq!(pending_exit_count(&broker), 1);
-    assert!(broker.pending_exit_by_identity("XB2", "L").is_none());
-    assert_eq!(broker.diagnostics.len(), 1);
-    assert_eq!(broker.diagnostics[0].code, "E_STRATEGY_EXIT_QTY");
+    assert_eq!(pending_exit_count(&broker), 2);
+    let waiting = broker.pending_exit_by_identity("XB2", "L").unwrap();
+    assert_eq!(waiting.reserved_quantity, 0.0);
+    assert!(!broker.pending_exit_has_position(waiting));
+    broker.cancel_pending_order("XB1");
+    let ready = broker.pending_exit_by_identity("XB2", "L").unwrap();
+    assert_eq!(ready.reserved_quantity, 0.5);
+    assert!(broker.pending_exit_has_position(ready));
+    assert!(broker.diagnostics.is_empty());
 }
 
 #[test]
@@ -8397,17 +8602,22 @@ fn over_100_percent_bracket_reserves_remaining_unreserved_quantity() {
 }
 
 #[test]
-fn percent_bracket_with_no_unreserved_quantity_is_rejected() {
+fn percent_bracket_waits_for_released_quantity() {
     let mut broker = broker_with_long_entry();
     broker.place_exit_bracket_qty_percent("XB1".to_owned(), "L".to_owned(), 95.0, 110.0, 50.0, 0);
     broker.place_exit_bracket_qty_percent("XB2".to_owned(), "L".to_owned(), 96.0, 111.0, 50.0, 0);
 
     broker.place_exit_bracket_qty_percent("XB3".to_owned(), "L".to_owned(), 97.0, 112.0, 25.0, 0);
 
-    assert_eq!(pending_exit_ids(&broker), vec!["XB1", "XB2"]);
-    assert!(broker.pending_exit_by_identity("XB3", "L").is_none());
-    assert_eq!(broker.diagnostics.len(), 1);
-    assert_eq!(broker.diagnostics[0].code, "E_STRATEGY_EXIT_QTY");
+    assert_eq!(pending_exit_count(&broker), 3);
+    let waiting = broker.pending_exit_by_identity("XB3", "L").unwrap();
+    assert_eq!(waiting.reserved_quantity, 0.0);
+    assert!(!broker.pending_exit_has_position(waiting));
+    broker.cancel_pending_order("XB1");
+    let ready = broker.pending_exit_by_identity("XB3", "L").unwrap();
+    assert_eq!(ready.reserved_quantity, 0.5);
+    assert!(broker.pending_exit_has_position(ready));
+    assert!(broker.diagnostics.is_empty());
 }
 
 #[test]
@@ -8680,17 +8890,17 @@ fn changed_repeated_profit_ticks_delay_eligibility() {
 }
 
 #[test]
-fn profit_ticks_replace_stop_and_loss_ticks_replace_limit() {
+fn same_id_profit_ticks_replace_stop_and_loss_ticks_replace_limit() {
     let mut broker = broker_with_long_entry();
 
-    broker.place_exit_stop("XS".to_owned(), "L".to_owned(), 95.0, 0);
-    broker.place_exit_profit_ticks("XP".to_owned(), "L".to_owned(), 10.0, 1.0, 1);
+    broker.place_exit_stop("X".to_owned(), "L".to_owned(), 95.0, 0);
+    broker.place_exit_profit_ticks("X".to_owned(), "L".to_owned(), 10.0, 1.0, 1);
 
     assert_eq!(
         broker.pending_exit().cloned(),
         Some(PendingExit {
             key: InternalOrderKey(0),
-            id: "XP".to_owned(),
+            id: "X".to_owned(),
             from_entry: "L".to_owned(),
             target_trade_key: None,
             trigger: PendingExitTrigger::Limit(110.0),
@@ -8702,13 +8912,13 @@ fn profit_ticks_replace_stop_and_loss_ticks_replace_limit() {
         })
     );
 
-    broker.place_exit_loss_ticks("XL".to_owned(), "L".to_owned(), 5.0, 1.0, 2);
+    broker.place_exit_loss_ticks("X".to_owned(), "L".to_owned(), 5.0, 1.0, 2);
 
     assert_eq!(
         broker.pending_exit().cloned(),
         Some(PendingExit {
             key: InternalOrderKey(0),
-            id: "XL".to_owned(),
+            id: "X".to_owned(),
             from_entry: "L".to_owned(),
             target_trade_key: None,
             trigger: PendingExitTrigger::Stop(95.0),

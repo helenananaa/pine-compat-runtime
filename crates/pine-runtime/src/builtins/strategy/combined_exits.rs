@@ -1,6 +1,16 @@
 use super::*;
 use crate::strategy::{CombinedExitSpec, ExitQuantityRequest};
 
+impl From<StrategyExitQuantityArg> for ExitQuantityRequest {
+    fn from(quantity: StrategyExitQuantityArg) -> Self {
+        match quantity {
+            StrategyExitQuantityArg::Full => Self::Full,
+            StrategyExitQuantityArg::Fixed(qty) => Self::Fixed(qty),
+            StrategyExitQuantityArg::Percent(qty) => Self::Percent(qty),
+        }
+    }
+}
+
 impl HistoricalRuntime<'_> {
     pub(super) fn eval_combined_exit(
         &mut self,
@@ -22,13 +32,23 @@ impl HistoricalRuntime<'_> {
             mintick: self.request_environment.chart().min_tick(),
             compare_relative: self.program.language_version.is_some_and(|v| v >= 6),
         };
-        let quantity = match quantity {
-            StrategyExitQuantityArg::Full => ExitQuantityRequest::Full,
-            StrategyExitQuantityArg::Fixed(qty) => ExitQuantityRequest::Fixed(qty),
-            StrategyExitQuantityArg::Percent(qty) => ExitQuantityRequest::Percent(qty),
-        };
-        self.strategy_broker
-            .place_combined_exit(id, from_entry, spec, quantity, self.bars, metadata);
+        // An incomplete trailing pair alone cannot activate a deferred exit.
+        let has_fixed_trigger = [spec.stop, spec.limit, spec.profit, spec.loss]
+            .iter()
+            .any(Option::is_some);
+        let has_trailing_trigger = spec.trail_offset.is_some()
+            && (spec.trail_price.is_some() || spec.trail_points.is_some());
+        if !has_fixed_trigger && !has_trailing_trigger {
+            return Ok(PineValue::Void);
+        }
+        self.strategy_broker.place_combined_exit(
+            id,
+            from_entry,
+            spec,
+            quantity.into(),
+            self.bars,
+            metadata,
+        );
         Ok(PineValue::Void)
     }
 }

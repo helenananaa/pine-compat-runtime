@@ -24,7 +24,8 @@ impl HistoricalRuntime<'_> {
         &mut self,
         args: &[HirCallArg],
         is_long: bool,
-        market: bool,
+        limit: Option<f64>,
+        stop: Option<f64>,
     ) -> Result<f64, RuntimeError> {
         let explicit = match call_arg_expr(args, 2, "qty") {
             Some(expr) => {
@@ -56,7 +57,8 @@ impl HistoricalRuntime<'_> {
                 .current_bar
                 .ok_or_else(|| external_error("quantity sizing requires an active bar"))?;
             let equity = self.external_sizing_equity()?;
-            self.default_order_qty(equity, bar.close, is_long, market)?
+            let stop = self.entry_stop_trigger(is_long, stop);
+            self.placement_order_qty(equity, bar.close, is_long, limit, stop)?
                 .ok_or_else(|| external_error("default order quantity is unavailable"))?
         };
         if !quantity.is_finite() || quantity < 0.0 {

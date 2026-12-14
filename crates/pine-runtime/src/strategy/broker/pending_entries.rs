@@ -33,6 +33,9 @@ pub(super) struct PendingEntry {
     pub(super) direction: PendingEntryDirection,
     pub(super) kind: PendingEntryKind,
     pub(super) quantity: f64,
+    // Portion of a stop reversal originally intended to close the old side.
+    pub(super) stop_cover: f64,
+    pub(super) limit_placed_flat: bool,
     pub(super) same_bar_percent_of_equity: Option<f64>,
     pub(super) created_bar_index: usize,
     pub(super) metadata: StrategyOrderMetadata,
@@ -136,6 +139,47 @@ impl PendingEntryBook {
         key: super::types::InternalOrderKey,
     ) -> Option<&mut PendingEntry> {
         self.entries.iter_mut().find(|pending| pending.key == key)
+    }
+
+    pub(super) fn pending_entry_target(&self, id: &str) -> Option<(PendingEntryDirection, f64)> {
+        if !id.is_empty() {
+            return self
+                .find_by_id(id)
+                .map(|entry| (entry.direction, entry.quantity));
+        }
+        let mut pending = self.entries.iter().filter(|entry| entry.enforce_pyramiding);
+        let first = pending.next()?;
+        let size = pending.try_fold(first.quantity, |size, entry| {
+            (first.direction == entry.direction).then_some(size + entry.quantity)
+        })?;
+        Some((first.direction, size))
+    }
+
+    pub(super) fn set_stop_cover(&mut self, id: &str, size: f64) {
+        if let Some(pending) = self.entries.iter_mut().find(|p| p.id == id) {
+            pending.stop_cover = size;
+        }
+    }
+
+    // A resting reversal keeps its transaction size when an exit gets
+    // there first. Only the part still covering the old side can move
+    // into the quantity to open. Replacement resets both components.
+    pub(super) fn release_stop_cover(
+        &mut self,
+        prior: f64,
+        closed: f64,
+        rules: crate::QuantityRules,
+    ) -> std::collections::HashSet<String> {
+        let mut ids = std::collections::HashSet::new();
+        for entry in &mut self.entries {
+            if entry.stop_cover > 0.0 && entry.trade_direction().signed_quantity(prior) < 0.0 {
+                let released = closed.min(entry.stop_cover);
+                entry.stop_cover = rules.remaining(entry.stop_cover, released);
+                entry.quantity += released;
+                ids.insert(entry.id.clone());
+            }
+        }
+        ids
     }
 
     pub(super) fn quantity_for_id(&self, id: &str) -> Option<f64> {
@@ -339,6 +383,15 @@ impl PendingEntryBook {
                 index += 1;
             }
         }
+        // Marketable limits share the closing fill price. Visit the limit
+        // closest to that price first and keep submission order on ties.
+        eligible.sort_by(|a, b| {
+            let distance = |entry: &PendingEntry| match entry.kind {
+                PendingEntryKind::Limit { price } => (price - close).abs(),
+                _ => unreachable!(),
+            };
+            distance(a).total_cmp(&distance(b))
+        });
         eligible
     }
 
@@ -625,8 +678,10 @@ impl PendingEntryBook {
         );
     }
 
-    pub(super) fn place_limit_long_with_metadata(
+    pub(super) fn place_entry_limit_with_metadata(
         &mut self,
+        direction: PendingEntryDirection,
+        placed_flat: bool,
         id: String,
         quantity: f64,
         price: f64,
@@ -635,55 +690,24 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !price.is_finite() || price <= 0.0 {
+        if !price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.entry` limit price must be positive".to_owned(),
+                message: "`strategy.entry` limit price must be finite".to_owned(),
             });
             return;
         }
-        self.place_long(
+        self.place_sized(
             LongEntryPlacement {
                 id,
-                direction: PendingEntryDirection::Long,
+                direction,
                 kind: PendingEntryKind::Limit { price },
                 quantity,
                 created_bar_index,
                 metadata,
                 origin: StrategyCommandOrigin::Entry,
             },
-            diagnostics,
-            allocate,
-        );
-    }
-
-    pub(super) fn place_limit_short_with_metadata(
-        &mut self,
-        id: String,
-        quantity: f64,
-        price: f64,
-        created_bar_index: usize,
-        metadata: StrategyOrderMetadata,
-        diagnostics: &mut Vec<RuntimeDiagnostic>,
-        allocate: &mut dyn FnMut() -> InternalOrderKey,
-    ) {
-        if !price.is_finite() || price <= 0.0 {
-            diagnostics.push(RuntimeDiagnostic {
-                code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.entry` limit price must be positive".to_owned(),
-            });
-            return;
-        }
-        self.place_long(
-            LongEntryPlacement {
-                id,
-                direction: PendingEntryDirection::Short,
-                kind: PendingEntryKind::Limit { price },
-                quantity,
-                created_bar_index,
-                metadata,
-                origin: StrategyCommandOrigin::Entry,
-            },
+            placed_flat,
             diagnostics,
             allocate,
         );
@@ -699,10 +723,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !price.is_finite() || price <= 0.0 {
+        if !price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.order` limit price must be positive".to_owned(),
+                message: "`strategy.order` limit price must be finite".to_owned(),
             });
             return;
         }
@@ -731,10 +755,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !price.is_finite() || price <= 0.0 {
+        if !price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.order` limit price must be positive".to_owned(),
+                message: "`strategy.order` limit price must be finite".to_owned(),
             });
             return;
         }
@@ -763,10 +787,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !price.is_finite() || price <= 0.0 {
+        if !price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.entry` stop price must be positive".to_owned(),
+                message: "`strategy.entry` stop price must be finite".to_owned(),
             });
             return;
         }
@@ -795,10 +819,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !price.is_finite() || price <= 0.0 {
+        if !price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.entry` stop price must be positive".to_owned(),
+                message: "`strategy.entry` stop price must be finite".to_owned(),
             });
             return;
         }
@@ -827,10 +851,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !price.is_finite() || price <= 0.0 {
+        if !price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.order` stop price must be positive".to_owned(),
+                message: "`strategy.order` stop price must be finite".to_owned(),
             });
             return;
         }
@@ -859,10 +883,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !price.is_finite() || price <= 0.0 {
+        if !price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.order` stop price must be positive".to_owned(),
+                message: "`strategy.order` stop price must be finite".to_owned(),
             });
             return;
         }
@@ -887,14 +911,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !placement.stop_price.is_finite()
-            || placement.stop_price <= 0.0
-            || !placement.limit_price.is_finite()
-            || placement.limit_price <= 0.0
-        {
+        if !placement.stop_price.is_finite() || !placement.limit_price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.entry` stop-limit prices must be positive".to_owned(),
+                message: "`strategy.entry` stop-limit prices must be finite".to_owned(),
             });
             return;
         }
@@ -923,14 +943,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !placement.stop_price.is_finite()
-            || placement.stop_price <= 0.0
-            || !placement.limit_price.is_finite()
-            || placement.limit_price <= 0.0
-        {
+        if !placement.stop_price.is_finite() || !placement.limit_price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.entry` stop-limit prices must be positive".to_owned(),
+                message: "`strategy.entry` stop-limit prices must be finite".to_owned(),
             });
             return;
         }
@@ -959,14 +975,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !placement.stop_price.is_finite()
-            || placement.stop_price <= 0.0
-            || !placement.limit_price.is_finite()
-            || placement.limit_price <= 0.0
-        {
+        if !placement.stop_price.is_finite() || !placement.limit_price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.order` stop-limit prices must be positive".to_owned(),
+                message: "`strategy.order` stop-limit prices must be finite".to_owned(),
             });
             return;
         }
@@ -995,14 +1007,10 @@ impl PendingEntryBook {
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
-        if !placement.stop_price.is_finite()
-            || placement.stop_price <= 0.0
-            || !placement.limit_price.is_finite()
-            || placement.limit_price <= 0.0
-        {
+        if !placement.stop_price.is_finite() || !placement.limit_price.is_finite() {
             diagnostics.push(RuntimeDiagnostic {
                 code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.order` stop-limit prices must be positive".to_owned(),
+                message: "`strategy.order` stop-limit prices must be finite".to_owned(),
             });
             return;
         }
@@ -1028,6 +1036,16 @@ impl PendingEntryBook {
     fn place_long(
         &mut self,
         placement: LongEntryPlacement,
+        diagnostics: &mut Vec<RuntimeDiagnostic>,
+        allocate: &mut dyn FnMut() -> InternalOrderKey,
+    ) {
+        self.place_sized(placement, false, diagnostics, allocate);
+    }
+
+    fn place_sized(
+        &mut self,
+        placement: LongEntryPlacement,
+        limit_placed_flat: bool,
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
@@ -1062,6 +1080,8 @@ impl PendingEntryBook {
             direction: placement.direction,
             kind: placement.kind,
             quantity: placement.quantity,
+            stop_cover: 0.0,
+            limit_placed_flat,
             same_bar_percent_of_equity: None,
             created_bar_index: placement.created_bar_index,
             metadata: placement.metadata,

@@ -37,8 +37,10 @@ plot(strategy.equity)
 
 @pytest.mark.parametrize("kind", ["cash", "percent_of_equity"])
 @pytest.mark.parametrize("command", ["entry", "order"])
-@pytest.mark.parametrize("price_argument", ["", ",limit=30", ",stop=11", ",stop=11,limit=30"])
-def test_default_placement_quantity_matches_native_across_a_price_gap(kind, command, price_argument):
+@pytest.mark.parametrize("price_argument,basis", [
+    ("", 10), (",limit=30", 10), (",stop=11", 11), (",stop=11,limit=30", 11),
+])
+def test_default_placement_quantity_matches_native_across_a_price_gap(kind, command, price_argument, basis):
     program = pine_compat.compile_script(f'''//@version=6
 strategy("Gap",initial_capital=1000,default_qty_type=strategy.{kind},default_qty_value=100,margin_long=0)
 if bar_index==0
@@ -49,7 +51,9 @@ if bar_index==0
     assert len(external["intents"]) == 1
     assert native["strategy"]["orders"]
     assert external["intents"][0]["qty"] == native["strategy"]["orders"][0]["qty"]
-    assert external["intents"][0]["qty"] == (10 if kind == "cash" else 100)
+    # A stop above the current mark sizes at activation even if the next
+    # open gaps through it. Cash sizing still uses the submission close.
+    assert external["intents"][0]["qty"] == (10 if kind == "cash" else 1000 / basis)
 
 
 @pytest.mark.parametrize("kind,value", [("fixed", 1.239), ("cash", 12.39), ("percent_of_equity", 1.239)])

@@ -48,3 +48,117 @@ plot(strategy.closedtrades.exit_price(0))
         }
     }
 }
+
+#[test]
+fn inferred_preview_orders_bracket_crossings_without_replaying_the_open() {
+    let source = pine_syntax::SourceFile::new(
+        "bracket.pine",
+        r#"//@version=5
+strategy("Bracket")
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1)
+    strategy.exit("X","A",stop=95,limit=105)
+plot(strategy.closedtrades)
+"#,
+    );
+    let hir = analyze_source(&source).hir.unwrap();
+    for (high, low, expected) in [(106., 90., 105.), (110., 94., 95.), (106., 94., 95.)] {
+        let open = Bar {
+            time: 60_000,
+            ..bar_volume(100., 0.)
+        };
+        let full = Bar {
+            time: open.time,
+            ..bar_ohlc(100., high, low, 100.)
+        };
+        for inferred in [false, true] {
+            let mut runtime = RealtimeRuntime::new(&hir);
+            runtime.update(BarUpdate::historical(bar(100.))).unwrap();
+            assert!(runtime.preview_inferred_ohlc(full, None).is_err());
+            runtime.update(BarUpdate::forming(open)).unwrap();
+            let revision = runtime.revision();
+            assert!(
+                runtime
+                    .preview_inferred_ohlc(
+                        Bar {
+                            time: 120_000,
+                            ..full
+                        },
+                        None
+                    )
+                    .is_err()
+            );
+            assert_eq!(runtime.revision(), revision);
+            if inferred {
+                runtime.preview_inferred_ohlc(full, None).unwrap();
+                let preview = runtime.result().strategy.unwrap();
+                assert_eq!(preview.trades.len(), 1);
+                assert_eq!(preview.trades[0].exit_price, expected);
+                assert!(runtime.preview_inferred_ohlc(full, None).is_err());
+            } else {
+                // An actual feed did not observe either side of this bracket.
+                runtime.update(BarUpdate::forming(full)).unwrap();
+            }
+            assert_eq!(runtime.revision(), revision + 1);
+            assert!(
+                runtime
+                    .confirmed_result()
+                    .strategy
+                    .unwrap()
+                    .orders
+                    .is_empty()
+            );
+            let result = runtime.update(BarUpdate::confirmed(full)).unwrap();
+            let broker = result.strategy.unwrap();
+            assert_eq!(broker.orders.len(), 1 + usize::from(inferred));
+            assert_eq!(broker.trades.len(), usize::from(inferred));
+            assert_eq!(
+                broker.position.last().unwrap().size,
+                if inferred { 0. } else { 1. }
+            );
+        }
+    }
+}
+
+#[test]
+fn inferred_preview_respects_the_stop_repriced_by_the_opening_script() {
+    for recalc in [false, true] {
+        let source = pine_syntax::SourceFile::new(
+            "repriced.pine",
+            format!(
+                r#"//@version=5
+strategy("Reprice",calc_on_every_tick=true,calc_on_order_fills={recalc})
+if bar_index==0
+    strategy.entry("L",strategy.long,qty=1)
+if strategy.position_size>0
+    strategy.exit("X","L",stop=close-3)
+plot(strategy.closedtrades)
+"#
+            ),
+        );
+        let hir = analyze_source(&source).hir.unwrap();
+        let mut runtime = RealtimeRuntime::new(&hir);
+        runtime.update(BarUpdate::historical(bar(100.))).unwrap();
+        runtime
+            .update(BarUpdate::historical(Bar {
+                time: 60_000,
+                ..bar(100.)
+            }))
+            .unwrap();
+        let open = Bar {
+            time: 120_000,
+            ..bar_volume(102., 0.)
+        };
+        let full = Bar {
+            time: open.time,
+            ..bar_ohlc(102., 103., 96., 102.)
+        };
+        runtime.update(BarUpdate::forming(open)).unwrap();
+        runtime.preview_inferred_ohlc(full, None).unwrap();
+        let result = runtime.update(BarUpdate::confirmed(full)).unwrap();
+        let broker = result.strategy.unwrap();
+        assert_eq!(broker.trades.len(), 1);
+        assert_eq!(broker.trades[0].exit_price, 99.);
+        assert_values_close(&result.plots[0].values[2..], &[1.]);
+    }
+}

@@ -434,20 +434,29 @@ impl<'a> HistoricalRuntime<'a> {
         let Some(length) = usize::try_from(length).ok() else {
             return Ok(PineValue::Na);
         };
-        let target = source.as_f64();
-        let window = self.update_rolling_window(call_site_id, source, length);
-        let Some(target) = target else {
-            return Ok(PineValue::Na);
+        // The current sample is the query, not part of its own population.
+        // A series length may grow again after a short window.
+        let retain = if ta_arg(args, 1, "length")
+            .is_some_and(|arg| arg.pine_type.qualifier == pine_ir::Qualifier::Series)
+        {
+            MAX_SERIES_HISTORY_VALUES.max(length)
+        } else {
+            length
         };
-        if !window.is_ready(length) {
+        let window = self.update_rolling_window(call_site_id, source, retain.saturating_add(1));
+        let end = window.values.len() - 1;
+        if end < length {
             return Ok(PineValue::Na);
         }
-
+        // Missing samples occupy a slot but cannot win a comparison.
+        let Some(target) = window.values[end] else {
+            return Ok(PineValue::Float(0.0));
+        };
         let count = window
             .values
-            .iter()
+            .range(end - length..end)
             .flatten()
-            .filter(|value| **value <= target || (**value - target).abs() < f64::EPSILON)
+            .filter(|value| **value <= target)
             .count();
         Ok(finite_float_or_na(count as f64 / length as f64 * 100.0))
     }

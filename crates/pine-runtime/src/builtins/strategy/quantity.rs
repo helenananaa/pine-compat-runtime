@@ -4,6 +4,63 @@ use crate::builtins::args::call_arg_expr;
 use crate::{HistoricalRuntime, PineValue, RuntimeError};
 
 impl HistoricalRuntime<'_> {
+    // The activation price must be reachable on the chart grid, with
+    // or without a limit leg. Use the same threshold for default sizing.
+    pub(crate) fn entry_stop_trigger(&self, is_long: bool, stop: Option<f64>) -> Option<f64> {
+        stop.map(|price| self.strategy_broker.snap_order_price(price, is_long))
+    }
+
+    pub(crate) fn placement_order_qty(
+        &self,
+        equity: f64,
+        close: f64,
+        is_long: bool,
+        limit: Option<f64>,
+        stop: Option<f64>,
+    ) -> Result<Option<f64>, RuntimeError> {
+        if !matches!(
+            self.program.strategy_settings.default_qty,
+            Some(StrategyDefaultQuantity::PercentOfEquity(_))
+        ) {
+            return self.default_order_qty(
+                equity,
+                close,
+                is_long,
+                limit.is_none() && stop.is_none(),
+            );
+        }
+        // The expected execution price is bounded first by activation and
+        // then by the limit. Already marketable orders use the current mark.
+        let mut price = self.strategy_broker.snap_fill_price(close);
+        if let Some(stop) = stop {
+            price = if is_long {
+                price.max(stop)
+            } else {
+                price.min(stop)
+            };
+        }
+        if let Some(limit) = limit {
+            let limit = self.strategy_broker.snap_order_price(limit, !is_long);
+            price = if is_long {
+                price.min(limit)
+            } else {
+                price.max(limit)
+            };
+        } else {
+            let slip = self.program.strategy_settings.slippage_ticks
+                * self.request_environment.chart().min_tick();
+            price += if is_long { slip } else { -slip };
+        }
+        // A signed trigger is legal even when it cannot serve as a
+        // positive contract value. Retain the submission mark in that case.
+        let basis = if price <= 0.0 && close > 0.0 {
+            close
+        } else {
+            price
+        };
+        self.default_order_qty(equity, basis, is_long, false)
+    }
+
     pub(crate) fn default_order_qty(
         &self,
         equity: f64,

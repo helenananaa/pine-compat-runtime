@@ -3,11 +3,67 @@ use super::{
     closed_trades::{AllocatedEntryFill, ClosedTradeFill},
     ledger::{TradeAllocation, TradeDirection},
     pending_closes::{PendingClose, PendingCloseKind, PendingCloseQuantity},
+    pending_entries::{PendingEntryDirection, PendingEntryKind},
     types::StrategyCommandOrigin,
 };
 use crate::RuntimeDiagnostic;
 
 impl BrokerState {
+    pub(crate) fn begin_order_pass(&mut self) {
+        self.order_book.closes_mut().begin_pass();
+    }
+
+    // A full close submitted earlier in this pass can free a slot.
+    // Keep the replacement pending and let the fill-time pyramiding check
+    // reject it if the position remains open.
+    pub(super) fn has_pending_full_market_close(&self) -> bool {
+        self.order_book.closes().iter().any(|close| {
+            close.quantity == PendingCloseQuantity::Full
+                && close.submitted_this_pass
+                && close
+                    .public_id()
+                    .is_none_or(|id| self.open_position_size_for_entry(id) > 0.0)
+        })
+    }
+
+    // A reversal submitted before a named close owns the exit. Run that
+    // entry first so its transaction includes the old position and the
+    // later close finds no old trade. Keep the close as a fallback when
+    // the entry is rejected. Mixed batches keep their netting order.
+    pub(crate) fn reversal_precedes_close(&self, bar_index: usize) -> bool {
+        let mut closes = self
+            .order_book
+            .closes()
+            .iter()
+            .filter(|close| close.created_bar_index == bar_index && !close.immediately);
+        let Some(close) = closes.next() else {
+            return false;
+        };
+        let Some(id) = close.public_id() else {
+            return false;
+        };
+        if closes.next().is_some()
+            || close.quantity != PendingCloseQuantity::Full
+            || self.open_position_size_for_entry(id) <= 0.0
+        {
+            return false;
+        }
+        let mut entries = self.order_book.entries().iter().filter(|entry| {
+            entry.created_bar_index == bar_index && entry.kind == PendingEntryKind::Market
+        });
+        let Some(entry) = entries.next() else {
+            return false;
+        };
+        entries.next().is_none()
+            && entry.enforce_pyramiding
+            && entry.id != id
+            && entry.key.0 < close.key.0
+            && match entry.direction {
+                PendingEntryDirection::Long => self.position_size < 0.0,
+                PendingEntryDirection::Short => self.position_size > 0.0,
+            }
+    }
+
     pub(crate) fn place_pending_close(
         &mut self,
         id: String,
@@ -35,6 +91,7 @@ impl BrokerState {
                     quantity,
                     created_bar_index,
                     immediately,
+                    submitted_this_pass: true,
                     metadata,
                 },
                 allocate,
@@ -124,6 +181,7 @@ impl BrokerState {
                     quantity,
                     created_bar_index,
                     immediately,
+                    submitted_this_pass: true,
                     metadata,
                 },
                 allocate,
@@ -214,25 +272,28 @@ impl BrokerState {
             let signed_qty = direction.signed_quantity(allocation.quantity);
             let profit =
                 self.contract_value((price - allocation.entry_price) * signed_qty) - commission;
-            self.record_closed_trade_fill(ClosedTradeFill {
-                entry_id: allocation.entry_id.clone(),
-                exit_id: allocation.entry_id.clone(),
-                entry_fill: AllocatedEntryFill {
-                    extrema: allocation.extrema,
-                    entry_price: allocation.entry_price,
-                    entry_bar_index: allocation.entry_bar_index,
-                    entry_time: allocation.entry_time,
-                    entry_commission: allocation.entry_commission,
-                    entry_metadata: allocation.entry_metadata.clone(),
+            self.record_netting_fill(
+                allocation.trade_key,
+                ClosedTradeFill {
+                    entry_id: allocation.entry_id.clone(),
+                    exit_id: allocation.entry_id.clone(),
+                    entry_fill: AllocatedEntryFill {
+                        extrema: allocation.extrema,
+                        entry_price: allocation.entry_price,
+                        entry_bar_index: allocation.entry_bar_index,
+                        entry_time: allocation.entry_time,
+                        entry_commission: allocation.entry_commission,
+                        entry_metadata: allocation.entry_metadata.clone(),
+                    },
+                    exit_bar_index: bar_index,
+                    exit_time: time,
+                    exit_price: price,
+                    qty: signed_qty,
+                    profit,
+                    commission,
+                    close_metadata: metadata.clone(),
                 },
-                exit_bar_index: bar_index,
-                exit_time: time,
-                exit_price: price,
-                qty: signed_qty,
-                profit,
-                commission,
-                close_metadata: metadata.clone(),
-            });
+            );
             self.record_order_fill_alert_from_order_metadata(
                 &metadata,
                 StrategyOrderFillAlertEvent {
@@ -250,10 +311,11 @@ impl BrokerState {
         }
 
         self.order_book
-            .retain_exits_for_pending_entries(filling_entry_id);
+            .retain_exits_for_pending_entries(filling_entry_id, &allocations);
         self.apply_reduction_cash_and_position(
             self.contract_value(direction.signed_quantity(qty) * price) - exit_commission,
             &allocations,
+            None,
             qty,
             0.0,
             bar_index,
@@ -407,6 +469,7 @@ impl BrokerState {
         self.apply_reduction_cash_and_position(
             self.contract_value(qty * price) - exit_commission,
             &allocations,
+            None,
             qty,
             closed_entry_commission,
             bar_index,
@@ -530,6 +593,7 @@ impl BrokerState {
         self.apply_reduction_cash_and_position(
             self.contract_value(direction.signed_quantity(qty) * price) - exit_commission,
             &allocations,
+            None,
             qty,
             closed_entry_commission,
             bar_index,
@@ -548,6 +612,7 @@ impl BrokerState {
             from_entry,
             requested_quantity,
             self.close_entries_rule,
+            self.quantity_rules.grid_tolerance(),
         )
     }
 

@@ -496,10 +496,10 @@ plot(na(bad_line) and na(bad_direction) ? 1 : 0)
     ];
     let result = run_historical(&hir, &bars).expect("runtime result");
 
-    assert_na_prefix(&result.plots[0].values, 2);
+    assert_eq!(result.plots[0].values[0], PineValue::Float(0.0));
+    assert_eq!(result.plots[0].values[1], PineValue::Na);
     assert_values_close(&result.plots[0].values[2..], &[16.0, 16.0, 16.0, 16.0]);
-    assert_na_prefix(&result.plots[1].values, 2);
-    assert_values_close(&result.plots[1].values[2..], &[1.0, 1.0, 1.0, 1.0]);
+    assert_values_close(&result.plots[1].values, &[1.0; 6]);
     assert_values_close(&result.plots[2].values, &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0]);
 }
 
@@ -704,6 +704,65 @@ plot(index_down ? 1 : 0)
 }
 
 #[test]
+fn trend_counts_adjacent_strict_moves_and_holds_across_missing_pairs() {
+    for version in [5, 6] {
+        let source = SourceFile::new(
+            "sparse-trend.pine",
+            format!(
+                r#"//@version={version}
+indicator("Sparse")
+z = bar_index == 3 ? na : close
+plot(ta.rising(z, 2) ? 1 : 0)
+plot(ta.falling(-z, 2) ? 1 : 0)
+plot(ta.rising(z, 3) ? 1 : 0)
+"#
+            ),
+        );
+        let analysis = analyze_source(&source);
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        let bars = [1., 2., 3., 4., 1., 2., 2., 4., 3., 5.].map(bar);
+        let result = run_historical(&analysis.hir.unwrap(), &bars).unwrap();
+        for plot in &result.plots[..2] {
+            assert_values_close(&plot.values, &[0., 0., 1., 1., 1., 1., 0., 0., 0., 0.]);
+        }
+        assert_values_close(
+            &result.plots[2].values,
+            &[0., 0., 0., 0., 0., 1., 0., 0., 0., 0.],
+        );
+    }
+}
+
+#[test]
+fn supertrend_one_bar_atr_starts_at_zero_then_uses_the_current_band() {
+    let source = SourceFile::new(
+        "supertrend-one.pine",
+        "//@version=6\nindicator(\"One\")\n[s, d] = ta.supertrend(2, 1)\nplot(s)\nplot(d)",
+    );
+    let analysis = analyze_source(&source);
+    let bars = [bar_ohlc(10., 11., 9., 10.), bar_ohlc(10., 12., 10., 11.)];
+    let result = run_historical(&analysis.hir.unwrap(), &bars).unwrap();
+    assert_values_close(&result.plots[0].values, &[0., 15.]);
+    assert_values_close(&result.plots[1].values, &[1., 1.]);
+}
+
+#[test]
+fn supertrend_keeps_both_outputs_missing_for_oversized_windows() {
+    let source = SourceFile::new(
+        "supertrend-wide.pine",
+        "//@version=6\nindicator(\"Wide\")\n[s,d]=ta.supertrend(2,4294967296)\nplot(s)\nplot(d)",
+    );
+    let analysis = analyze_source(&source);
+    let result = run_historical(&analysis.hir.unwrap(), &[bar(10.), bar(11.)]).unwrap();
+    for plot in &result.plots {
+        assert_eq!(plot.values, [PineValue::Na, PineValue::Na]);
+    }
+}
+
+#[test]
 fn runs_barssince_over_historical_bars() {
     let source = SourceFile::new(
         "test.pine",
@@ -797,6 +856,71 @@ plot(under ? 1 : 0)
     assert_values_close(&result.plots[0].values, &[0.0, 1.0, 1.0, 0.0, 1.0]);
     assert_values_close(&result.plots[1].values, &[0.0, 1.0, 0.0, 0.0, 1.0]);
     assert_values_close(&result.plots[2].values, &[0.0, 0.0, 1.0, 0.0, 0.0]);
+}
+
+#[test]
+fn crosses_skip_incomplete_pairs_and_distinguish_touches_from_side_changes() {
+    for version in [5, 6] {
+        let source = SourceFile::new(
+            "paired-cross.pine",
+            format!(
+                r#"//@version={version}
+indicator("paired crosses")
+x = close < 0 ? na : close
+y = bar_index == 2 or bar_index == 6 ? na : 2.0
+plot(ta.cross(x, y) ? 1 : 0)
+plot(ta.crossover(x, y) ? 1 : 0)
+plot(ta.crossunder(x, y) ? 1 : 0)
+plot(ta.cross(2.0, x) ? 1 : 0)
+"#
+            ),
+        );
+        let analysis = analyze_source(&source);
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        let program = analysis.hir.unwrap();
+        let bars = [-1., 3., 1., -1., 1., 2., 3., 1., 2., 3., 2., -1., 3., 1.]
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| Bar {
+                time: i as i64 * 60_000,
+                ..bar(c)
+            })
+            .collect::<Vec<_>>();
+        let result = run_historical(&program, &bars).unwrap();
+        assert_values_close(
+            &result.plots[0].values,
+            &[0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 1.],
+        );
+        assert_values_close(
+            &result.plots[1].values,
+            &[0., 0., 0., 0., 0., 0., 0., 0., 0., 1., 0., 0., 1., 0.],
+        );
+        assert_values_close(
+            &result.plots[2].values,
+            &[0., 0., 0., 0., 1., 0., 0., 1., 0., 0., 0., 0., 0., 1.],
+        );
+        assert_values_close(
+            &result.plots[3].values,
+            &[0., 0., 1., 0., 0., 0., 1., 1., 0., 1., 0., 0., 0., 1.],
+        );
+        let mut realtime = RealtimeRuntime::new(&program);
+        for input in bars {
+            for c in [3., 1., -1.] {
+                realtime
+                    .update(BarUpdate::forming(Bar {
+                        time: input.time,
+                        ..bar(c)
+                    }))
+                    .unwrap();
+            }
+            realtime.update(BarUpdate::confirmed(input)).unwrap();
+        }
+        assert_eq!(realtime.result(), result);
+    }
 }
 
 #[test]

@@ -145,66 +145,36 @@ fn run_profiled_json_with_options_in_mode(
     options: &RunOptions,
     execution_mode: ExecutionMode,
 ) -> Result<String, String> {
-    if execution_mode != ExecutionMode::Batch {
-        let (result, profile) = run_non_batch_with_options(options, execution_mode)?;
-        return Ok(public_runtime_profiled_result_json(&result, &profile));
-    }
-    let input = analysis_input_from_paths(&options.path, &options.library_sources)?;
-    let source = input.root().clone();
-    let analysis = analyze_input(&input);
-    if !analysis.diagnostics.is_empty() {
-        for diagnostic in analysis.diagnostics {
-            eprintln!("{}", diagnostic.format(&source));
+    let (result, profile) = match execution_mode {
+        ExecutionMode::Batch | ExecutionMode::Incremental => {
+            run_historical(options, execution_mode, |runtime| {
+                (runtime.result(), runtime.profile())
+            })?
         }
-        return Err("analysis failed".to_owned());
-    }
-    let Some(hir) = analysis.hir else {
-        return Err("analysis did not produce executable HIR".to_owned());
+        _ => run_realtime(options, execution_mode)?,
     };
-
-    let bars_text = fs::read_to_string(&options.bars_path)
-        .map_err(|err| format!("failed to read {}: {err}", options.bars_path))?;
-    let bars = parse_bars_csv(&bars_text)?;
-    let request_environment = request_environment_from_options(options)?;
-    let input_calls = input_calls(&hir)
-        .into_iter()
-        .map(|input| (input.call_site_id, input))
-        .collect::<HashMap<_, _>>();
-    let input_overrides = input_overrides_from_specs(&options.input_overrides, &input_calls)?;
-    let execution_times = execution_times_from_path(options.execution_times_path.as_deref())?;
-    let magnifier = magnifier_input_from_path(options.magnifier_bars_path.as_deref())?;
-    let session_windows = session_windows_from_path(options.session_windows_path.as_deref())?;
-    let mut runtime = HistoricalRuntime::with_request_environment_and_input_overrides(
-        &hir,
-        request_environment,
-        input_overrides,
-    );
-    if let Some(magnifier) = magnifier {
-        runtime = runtime.with_magnifier_input(magnifier);
-    }
-    if let Some(session_windows) = session_windows {
-        runtime = runtime
-            .with_session_windows(session_windows)
-            .map_err(|err| err.message)?;
-    }
-    match execution_times.as_deref() {
-        Some(execution_times) => runtime.append_bars_with_execution_times(&bars, execution_times),
-        None => runtime.append_bars(&bars),
-    }
-    .map_err(|err| format!("runtime failed: {}", err.message))?;
-    Ok(public_runtime_profiled_result_json(
-        &runtime.result(),
-        &runtime.profile(),
-    ))
+    Ok(public_runtime_profiled_result_json(&result, &profile))
 }
 
 fn run_result_with_options_in_mode(
     options: &RunOptions,
     execution_mode: ExecutionMode,
 ) -> Result<RuntimeResult, String> {
-    if execution_mode != ExecutionMode::Batch {
-        return run_non_batch_with_options(options, execution_mode).map(|(result, _)| result);
+    match execution_mode {
+        ExecutionMode::Batch | ExecutionMode::Incremental => {
+            run_historical(options, execution_mode, |runtime| runtime.result())
+        }
+        _ => run_realtime(options, execution_mode).map(|(result, _)| result),
     }
+}
+
+// Keep the large historical and realtime runtime values in separate stack
+// frames. On Windows the combined debug frame can exhaust the CLI stack.
+fn run_historical<T>(
+    options: &RunOptions,
+    execution_mode: ExecutionMode,
+    finish: impl FnOnce(&HistoricalRuntime<'_>) -> T,
+) -> Result<T, String> {
     let input = analysis_input_from_paths(&options.path, &options.library_sources)?;
     let source = input.root().clone();
     let analysis = analyze_input(&input);
@@ -230,6 +200,17 @@ fn run_result_with_options_in_mode(
     let execution_times = execution_times_from_path(options.execution_times_path.as_deref())?;
     let magnifier = magnifier_input_from_path(options.magnifier_bars_path.as_deref())?;
     let session_windows = session_windows_from_path(options.session_windows_path.as_deref())?;
+    if execution_mode == ExecutionMode::Incremental
+        && let Some(execution_times) = &execution_times
+        && execution_times.len() != bars.len()
+    {
+        return Err(format!(
+            "runtime failed: execution timestamp count {} does not match bar count {}",
+            execution_times.len(),
+            bars.len()
+        ));
+    }
+
     let mut runtime = HistoricalRuntime::with_request_environment_and_input_overrides(
         &hir,
         request_environment,
@@ -248,14 +229,30 @@ fn run_result_with_options_in_mode(
         None => runtime.append_bars(&bars),
     }
     .map_err(|err| format!("runtime failed: {}", err.message))?;
-    Ok(runtime.result())
+    Ok(finish(&runtime))
 }
 
-fn run_non_batch_with_options(
+fn configured_realtime<'a>(
+    create: impl FnOnce() -> RealtimeRuntime<'a>,
+    magnifier: Option<MagnifierInput>,
+    session_windows: Option<pine_runtime::SessionWindowInput>,
+) -> Result<Box<RealtimeRuntime<'a>>, String> {
+    let mut runtime = create();
+    if let Some(magnifier) = magnifier {
+        runtime = runtime.with_magnifier_input(magnifier);
+    }
+    if let Some(session_windows) = session_windows {
+        runtime = runtime
+            .with_session_windows(session_windows)
+            .map_err(|err| err.message)?;
+    }
+    Ok(Box::new(runtime))
+}
+
+fn run_realtime(
     options: &RunOptions,
     execution_mode: ExecutionMode,
 ) -> Result<(RuntimeResult, RuntimeProfile), String> {
-    debug_assert_ne!(execution_mode, ExecutionMode::Batch);
     let input = analysis_input_from_paths(&options.path, &options.library_sources)?;
     let source = input.root().clone();
     let analysis = analyze_input(&input);
@@ -281,7 +278,6 @@ fn run_non_batch_with_options(
     let execution_times = execution_times_from_path(options.execution_times_path.as_deref())?;
     let magnifier = magnifier_input_from_path(options.magnifier_bars_path.as_deref())?;
     let session_windows = session_windows_from_path(options.session_windows_path.as_deref())?;
-
     if let Some(execution_times) = &execution_times
         && execution_times.len() != bars.len()
     {
@@ -292,115 +288,95 @@ fn run_non_batch_with_options(
         ));
     }
 
-    match execution_mode {
-        ExecutionMode::Batch => unreachable!("batch execution uses the batch runtime path"),
-        ExecutionMode::Incremental => {
-            let mut runtime = HistoricalRuntime::with_request_environment_and_input_overrides(
+    let (history, forming) = if execution_mode == ExecutionMode::RealtimeForming {
+        let (last, history) = bars.split_last().ok_or_else(|| {
+            "runtime failed: realtime forming requires at least one bar".to_owned()
+        })?;
+        (history, Some(last))
+    } else {
+        (bars.as_slice(), None)
+    };
+    let mut runtime = configured_realtime(
+        || {
+            RealtimeRuntime::with_request_environment_and_input_overrides(
                 &hir,
                 request_environment,
                 input_overrides,
-            );
-            if let Some(magnifier) = magnifier {
-                runtime = runtime.with_magnifier_input(magnifier);
-            }
-            if let Some(session_windows) = session_windows.clone() {
-                runtime = runtime
-                    .with_session_windows(session_windows)
-                    .map_err(|err| err.message)?;
-            }
-            match execution_times.as_deref() {
-                Some(execution_times) => {
-                    runtime.append_bars_with_execution_times(&bars, execution_times)
-                }
-                None => runtime.append_bars(&bars),
-            }
-            .map_err(|err| format!("runtime failed: {}", err.message))?;
-            Ok((runtime.result(), runtime.profile()))
+            )
+        },
+        magnifier,
+        session_windows,
+    )?;
+    runtime
+        .prepare_magnifier_chart_bar_count(history.len())
+        .map_err(|err| format!("runtime failed: {}", err.message))?;
+    match execution_times.as_deref() {
+        Some(times) => {
+            runtime.seed_historical_with_execution_times(history, &times[..history.len()])
         }
-        ExecutionMode::RealtimeHistory => {
-            let mut runtime = RealtimeRuntime::with_request_environment_and_input_overrides(
-                &hir,
-                request_environment,
-                input_overrides,
-            );
-            if let Some(magnifier) = magnifier.clone() {
-                runtime = runtime.with_magnifier_input(magnifier);
-            }
-            if let Some(session_windows) = session_windows.clone() {
-                runtime = runtime
-                    .with_session_windows(session_windows)
-                    .map_err(|err| err.message)?;
-            }
-            runtime
-                .prepare_magnifier_chart_bar_count(bars.len())
-                .map_err(|err| format!("runtime failed: {}", err.message))?;
-            match execution_times.as_deref() {
-                Some(times) => runtime.seed_historical_with_execution_times(&bars, times),
-                None => runtime.seed_historical(&bars),
-            }
-            .map_err(|err| format!("runtime failed: {}", err.message))?;
-            Ok((runtime.confirmed_result(), runtime.confirmed_profile()))
-        }
-        ExecutionMode::RealtimeForming => {
-            let (last, history) = bars.split_last().ok_or_else(|| {
-                "runtime failed: realtime forming requires at least one bar".to_owned()
-            })?;
-            let mut runtime = RealtimeRuntime::with_request_environment_and_input_overrides(
-                &hir,
-                request_environment,
-                input_overrides,
-            );
-            if let Some(magnifier) = magnifier {
-                runtime = runtime.with_magnifier_input(magnifier);
-            }
-            if let Some(session_windows) = session_windows.clone() {
-                runtime = runtime
-                    .with_session_windows(session_windows)
-                    .map_err(|err| err.message)?;
-            }
-            runtime
-                .prepare_magnifier_chart_bar_count(history.len())
-                .map_err(|err| format!("runtime failed: {}", err.message))?;
-            match execution_times.as_deref() {
-                Some(times) => {
-                    runtime.seed_historical_with_execution_times(history, &times[..history.len()])
-                }
-                None => runtime.seed_historical(history),
-            }
-            .map_err(|err| format!("runtime failed: {}", err.message))?;
-            let confirmed_execution_time = execution_times
-                .as_ref()
-                .and_then(|values| values.last().copied());
-            let mutated = pine_runtime::Bar {
+        None => runtime.seed_historical(history),
+    }
+    .map_err(|err| format!("runtime failed: {}", err.message))?;
+    if let Some(last) = forming {
+        let confirmed_execution_time = execution_times
+            .as_ref()
+            .and_then(|values| values.last().copied());
+        let preview = if options.standard_ohlc_path.is_some() {
+            // The standard-price provider keys its observations by the
+            // exact synthetic chart update. Keep its existing lookup key.
+            pine_runtime::Bar {
                 time: last.time,
                 open: last.open + 3.0,
                 high: last.high + 9.0,
                 low: last.low - 7.0,
                 close: last.close + 5.0,
                 volume: last.volume + 11.0,
-            };
-            for (update, execution_time) in [
-                (
-                    BarUpdate::forming(mutated),
-                    confirmed_execution_time.map(|value| value.saturating_sub(2)),
-                ),
-                (
-                    BarUpdate::forming(*last),
-                    confirmed_execution_time.map(|value| value.saturating_sub(1)),
-                ),
-                (BarUpdate::confirmed(*last), confirmed_execution_time),
-            ] {
-                match execution_time {
-                    Some(execution_time) => {
-                        runtime.update_with_execution_time(update, execution_time)
-                    }
-                    None => runtime.update(update),
-                }
-                .map_err(|err| format!("runtime failed: {}", err.message))?;
             }
-            Ok((runtime.confirmed_result(), runtime.confirmed_profile()))
+        } else {
+            // A pending order can fill on the first observed close and
+            // survive rollback. Only the open is known at this point.
+            pine_runtime::Bar {
+                time: last.time,
+                open: last.open,
+                high: last.open,
+                low: last.open,
+                close: last.open,
+                volume: 0.0,
+            }
+        };
+        let observe = |runtime: &mut RealtimeRuntime<'_>, update, execution_time| {
+            runtime
+                .update_with_context_without_output(
+                    update,
+                    pine_runtime::RealtimeUpdateContext {
+                        execution_time,
+                        opening_update: None,
+                    },
+                )
+                .map_err(|err| format!("runtime failed: {}", err.message))
+        };
+        observe(
+            &mut runtime,
+            BarUpdate::forming(preview),
+            confirmed_execution_time.map(|time| time.saturating_sub(2)),
+        )?;
+        let preview_time = confirmed_execution_time.map(|time| time.saturating_sub(1));
+        if options.standard_ohlc_path.is_some() {
+            observe(&mut runtime, BarUpdate::forming(*last), preview_time)?;
+        } else {
+            // A CSV specifies the completed range, not a feed of observed
+            // ticks. Infer crossings once, between the open and confirmation.
+            runtime
+                .preview_inferred_ohlc(*last, preview_time)
+                .map_err(|err| format!("runtime failed: {}", err.message))?;
         }
+        observe(
+            &mut runtime,
+            BarUpdate::confirmed(*last),
+            confirmed_execution_time,
+        )?;
     }
+    Ok((runtime.confirmed_result(), runtime.confirmed_profile()))
 }
 
 fn render_strategy_alert_template(

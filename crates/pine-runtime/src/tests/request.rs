@@ -2266,10 +2266,10 @@ fn request_security_same_context_returns_supertrend_tuple_expression() {
     .expect("same-context ta.supertrend tuple request.security expression should run");
 
     assert_eq!(result.plots.len(), 2);
-    assert_na_prefix(&result.plots[0].values, 2);
+    assert_eq!(result.plots[0].values[0], PineValue::Float(0.0));
+    assert_eq!(result.plots[0].values[1], PineValue::Na);
     assert_values_close(&result.plots[0].values[2..], &[16.0, 16.0, 16.0, 16.0]);
-    assert_na_prefix(&result.plots[1].values, 2);
-    assert_values_close(&result.plots[1].values[2..], &[1.0, 1.0, 1.0, 1.0]);
+    assert_values_close(&result.plots[1].values, &[1.0; 6]);
 }
 
 #[test]
@@ -3047,10 +3047,10 @@ fn request_security_evaluates_provider_supertrend_tuple_in_requested_context() {
         .expect("provider ta.supertrend tuple expression should run");
 
     assert_eq!(result.plots.len(), 2);
-    assert_na_prefix(&result.plots[0].values, 2);
+    assert_eq!(result.plots[0].values[0], PineValue::Float(0.0));
+    assert_eq!(result.plots[0].values[1], PineValue::Na);
     assert_values_close(&result.plots[0].values[2..], &[16.0, 16.0, 16.0, 16.0]);
-    assert_na_prefix(&result.plots[1].values, 2);
-    assert_values_close(&result.plots[1].values[2..], &[1.0, 1.0, 1.0, 1.0]);
+    assert_values_close(&result.plots[1].values, &[1.0; 6]);
 }
 
 #[test]
@@ -3077,8 +3077,11 @@ fn request_security_aligns_provider_higher_timeframe_supertrend_tuple() {
         .expect("higher timeframe provider ta.supertrend tuple request should run");
 
     assert_eq!(result.plots.len(), 2);
-    assert_na_prefix(&result.plots[0].values, 5);
-    assert_na_prefix(&result.plots[1].values, 5);
+    assert_na_prefix(&result.plots[0].values, 2);
+    assert_values_close(&result.plots[0].values[2..4], &[0.0, 0.0]);
+    assert_eq!(result.plots[0].values[4], PineValue::Na);
+    assert_na_prefix(&result.plots[1].values, 2);
+    assert_values_close(&result.plots[1].values[2..], &[1.0; 3]);
 }
 
 #[test]
@@ -4099,9 +4102,10 @@ fn request_security_evaluates_provider_tuple_literal_ta_percentranks_in_requeste
     for plot in &result.plots {
         assert_eq!(plot.values[0], PineValue::Na);
         assert_eq!(plot.values[1], PineValue::Na);
+        assert_eq!(plot.values[2], PineValue::Na);
     }
-    assert_values_close(&result.plots[0].values[2..], &[100.0, 100.0, 100.0]);
-    assert_values_close(&result.plots[1].values[2..], &[33.333_333_333_333_33; 3]);
+    assert_values_close(&result.plots[0].values[3..], &[100.0, 100.0]);
+    assert_values_close(&result.plots[1].values[3..], &[0.0, 0.0]);
 }
 
 #[test]
@@ -6161,6 +6165,7 @@ fn request_security_aligns_provider_higher_timeframe_tuple_literal_ta_percentran
         vec![
             timed_ohlcv(0, 90.0, 110.0, 80.0, 100.0, 1.0),
             timed_ohlcv(300_000, 190.0, 210.0, 180.0, 200.0, 1.0),
+            timed_ohlcv(600_000, 210.0, 220.0, 190.0, 210.0, 1.0),
         ],
     );
     let result = HistoricalRuntime::with_request_environment(&program, environment)
@@ -6170,6 +6175,7 @@ fn request_security_aligns_provider_higher_timeframe_tuple_literal_ta_percentran
             timed_bar(240_000, 3.0),
             timed_bar(300_000, 4.0),
             timed_bar(540_000, 5.0),
+            timed_bar(840_000, 6.0),
         ])
         .expect("higher timeframe provider tuple literal ta percentrank request should run");
 
@@ -6179,9 +6185,10 @@ fn request_security_aligns_provider_higher_timeframe_tuple_literal_ta_percentran
         assert_eq!(plot.values[1], PineValue::Na);
         assert_eq!(plot.values[2], PineValue::Na);
         assert_eq!(plot.values[3], PineValue::Na);
+        assert_eq!(plot.values[4], PineValue::Na);
     }
-    assert_values_close(&result.plots[0].values[4..], &[100.0]);
-    assert_values_close(&result.plots[1].values[4..], &[50.0]);
+    assert_values_close(&result.plots[0].values[5..], &[100.0]);
+    assert_values_close(&result.plots[1].values[5..], &[0.0]);
 }
 
 #[test]
@@ -7525,9 +7532,10 @@ fn request_security_evaluates_provider_percentrank_in_requested_context() {
     for plot in &result.plots {
         assert_eq!(plot.values[0], PineValue::Na);
         assert_eq!(plot.values[1], PineValue::Na);
+        assert_eq!(plot.values[2], PineValue::Na);
     }
-    assert_values_close(&result.plots[0].values[2..], &[100.0, 100.0, 100.0]);
-    assert_values_close(&result.plots[1].values[2..], &[100.0, 100.0, 100.0]);
+    assert_values_close(&result.plots[0].values[3..], &[100.0, 100.0]);
+    assert_values_close(&result.plots[1].values[3..], &[100.0, 100.0]);
 }
 
 #[test]
@@ -8191,7 +8199,7 @@ fn request_security_evaluates_provider_trend_flags_in_requested_context() {
 
     assert_values_close(&result.plots[0].values, &[0.0, 0.0, 0.0, 0.0, 0.0]);
     assert_values_close(&result.plots[1].values, &[0.0, 0.0, 0.0, 1.0, 1.0]);
-    assert_values_close(&result.plots[2].values, &[0.0, 0.0, 1.0, 0.0, 1.0]);
+    assert_values_close(&result.plots[2].values, &[0.0, 0.0, 1.0, 0.0, 0.0]);
     assert_values_close(&result.plots[3].values, &[0.0; 5]);
 }
 

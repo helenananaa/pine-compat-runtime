@@ -327,7 +327,16 @@ impl<'a> HistoricalRuntime<'a> {
         if let Some(when_expr) = call_arg_expr(args, 10, "when") {
             match self.eval_expr(when_expr)? {
                 PineValue::Bool(true) => {}
-                _ => return Ok(PineValue::Void),
+                _ => {
+                    // Legacy when gates order placement. Series arguments still
+                    // advance on every call, including disabled loop iterations.
+                    for arg in args {
+                        if !std::ptr::eq(&arg.value, when_expr) {
+                            self.eval_expr(&arg.value)?;
+                        }
+                    }
+                    return Ok(PineValue::Void);
+                }
             }
         }
         let Some(id_expr) = call_arg_expr(args, 0, "id") else {
@@ -393,15 +402,26 @@ impl<'a> HistoricalRuntime<'a> {
         };
         let limit = self.eval_optional_order_price(limit_expr)?;
         let stop = self.eval_optional_order_price(stop_expr)?;
+        let stop = self.entry_stop_trigger(is_long, stop);
+        // Keep both legs until an observed price actually triggers the
+        // stop. Round a buy limit down and a sell limit up on the order grid.
+        let limit = if stop.is_some() {
+            limit.map(|price| self.strategy_broker.snap_order_price(price, !is_long))
+        } else {
+            limit
+        };
         let qty = if let Some(qty) = explicit_qty {
             qty
         } else {
             let close = self.current_standard_bar.map_or(bar.close, |bar| bar.close);
             let equity = self.strategy_broker.equity_value(close);
-            self.default_order_qty(equity, close, is_long, limit.is_none() && stop.is_none())?
+            self.placement_order_qty(equity, close, is_long, limit, stop)?
                 .unwrap_or(f64::NAN)
         };
-        if qty == 0.0 {
+        // A zero opening size can still close an existing opposite position.
+        let position = self.strategy_broker.position_size();
+        let reverses = (is_long && position < 0.0) || (is_short && position > 0.0);
+        if qty == 0.0 && !(explicit_qty.is_some() && reverses) {
             return Ok(PineValue::Void);
         }
         if !qty.is_finite() || !(0.0..=1_000_000_000_000.0).contains(&qty) {
@@ -530,6 +550,8 @@ impl<'a> HistoricalRuntime<'a> {
         };
         let limit = self.eval_optional_order_price(limit_expr)?;
         let stop = self.eval_optional_order_price(stop_expr)?;
+        let is_long = matches!(&direction, PineValue::String(value) if value == "strategy.long");
+        let stop = self.entry_stop_trigger(is_long, stop);
         let qty = if let Some(qty) = explicit_qty {
             qty
         } else if matches!(
@@ -539,13 +561,8 @@ impl<'a> HistoricalRuntime<'a> {
         ) {
             let close = self.current_standard_bar.map_or(bar.close, |bar| bar.close);
             let equity = self.strategy_broker.equity_value(close);
-            self.default_order_qty(
-                equity,
-                close,
-                matches!(&direction, PineValue::String(value) if value == "strategy.long"),
-                limit.is_none() && stop.is_none(),
-            )?
-            .unwrap_or(f64::NAN)
+            self.placement_order_qty(equity, close, is_long, limit, stop)?
+                .unwrap_or(f64::NAN)
         } else {
             return Ok(PineValue::Void);
         };
@@ -854,29 +871,76 @@ impl<'a> HistoricalRuntime<'a> {
         } else {
             None
         };
-        let quantity = match (qty, qty_percent) {
-            (Some(qty), Some(_)) => StrategyExitQuantityArg::Fixed(qty),
-            (Some(qty), None) => StrategyExitQuantityArg::Fixed(qty),
+        // A zero fixed exit size falls back to qty_percent, then to all
+        // available units. A nonzero fixed size takes precedence.
+        let quantity = match (qty.filter(|value| *value != 0.0), qty_percent) {
+            (Some(qty), _) => StrategyExitQuantityArg::Fixed(qty),
             (None, Some(qty_percent)) => StrategyExitQuantityArg::Percent(qty_percent),
             (None, None) => StrategyExitQuantityArg::Full,
         };
         // Each level is evaluated once, in parameter order. Pine `na` leaves a
         // level unspecified, exactly as if the argument were omitted.
-        let levels = StrategyExitLevels {
+        let mut levels = StrategyExitLevels {
             stop: self.eval_optional_order_price(stop_expr)?,
             limit: self.eval_optional_order_price(limit_expr)?,
             profit: self.eval_optional_order_price(explicit_profit_expr)?,
             loss: self.eval_optional_order_price(loss_expr)?,
             trail_price: self.eval_optional_order_price(trail_price_expr)?,
             trail_points: self.eval_optional_order_price(trail_points_expr)?,
-            trail_offset: self.eval_optional_order_price(trail_offset_expr)?,
+            // A trailing offset measures complete ticks back from an extreme.
+            // Activation distances still advance to the next reachable tick.
+            trail_offset: self
+                .eval_optional_order_price(trail_offset_expr)?
+                .map(f64::floor),
         };
+        if matches!(quantity, StrategyExitQuantityArg::Percent(0.0))
+            && self.strategy_broker.has_exit_target(&from_entry)
+        {
+            return Err(RuntimeError {
+                message: format!(
+                    "`strategy.exit` invalid `qty_percent` value (0) on bar {}: expected a positive percentage",
+                    self.bars
+                ),
+            });
+        }
         let written_fixed_exit = stop_expr.is_some()
             || loss_expr.is_some()
             || limit_expr.is_some()
             || profit_expr.is_some();
         let written_trailing_activation = trail_price_expr.is_some() || trail_points_expr.is_some();
-        if (trail_offset_expr.is_some() && written_trailing_activation && written_fixed_exit)
+        // An explicit update with no remaining fixed price disables the old
+        // trigger. It still reserves quantity, unlike strategy.cancel().
+        if written_fixed_exit
+            && levels.stop.is_none()
+            && levels.limit.is_none()
+            && levels.profit.is_none()
+            && levels.loss.is_none()
+            && levels.trail_price.is_none()
+            && levels.trail_points.is_none()
+            && levels.trail_offset.is_none()
+        {
+            self.strategy_broker.place_inactive_exit(
+                id,
+                from_entry,
+                quantity.into(),
+                self.bars,
+                metadata,
+            );
+            return Ok(PineValue::Void);
+        }
+        // With a fixed stop, a trail_points activation can also place a
+        // zero-distance trail. Both an omitted offset and Pine na use zero.
+        if self.program.language_version.is_some_and(|v| v >= 5)
+            && levels.stop.is_some()
+            && levels.trail_points.is_some()
+            && levels.trail_price.is_none()
+            && levels.trail_offset.is_none()
+        {
+            levels.trail_offset = Some(0.0);
+        }
+        if ((trail_offset_expr.is_some() || levels.trail_offset.is_some())
+            && written_trailing_activation
+            && written_fixed_exit)
             || (stop_expr.is_some() && loss_expr.is_some())
             || (limit_expr.is_some() && profit_expr.is_some())
             || (trail_price_expr.is_some()
@@ -898,6 +962,16 @@ impl<'a> HistoricalRuntime<'a> {
         } else {
             (levels.profit, levels.trail_points)
         };
+        // A pending strategy.order may open a new lot under an existing
+        // ID. Preserve the relative levels until we know its fill price.
+        if (profit.is_some() || levels.loss.is_some())
+            && !from_entry.is_empty()
+            && self.strategy_broker.has_pending_generic_order(&from_entry)
+        {
+            levels.profit = profit;
+            levels.trail_points = trail_points;
+            return self.eval_combined_exit(levels, id, from_entry, quantity, metadata);
+        }
         let StrategyExitLevels {
             stop,
             limit,
@@ -910,7 +984,7 @@ impl<'a> HistoricalRuntime<'a> {
         let has_upside = limit.is_some() || profit.is_some();
         let has_fixed_exit = has_downside || has_upside;
         let has_trailing_activation = trail_price.is_some() || trail_points.is_some();
-        // A lone activation argument has no effect when a fixed exit exists.
+        // Remaining unpaired activations do not override a fixed exit.
         let has_trailing = legacy_trail_profit_expr.is_none()
             && (trail_offset.is_some() || (has_trailing_activation && !has_fixed_exit));
         let has_single_trailing_activation = trail_price.is_some() != trail_points.is_some();
@@ -930,8 +1004,32 @@ impl<'a> HistoricalRuntime<'a> {
             && limit.is_some()
             && profit.is_none()
             && loss.is_none()
-            && !has_trailing
-            && matches!(quantity, StrategyExitQuantityArg::Full);
+            && !has_trailing;
+        // A partial tick target on a pyramided entry uses each fill price,
+        // even when FIFO assigns the reduction to another public trade.
+        let named_ticks = !from_entry.is_empty()
+            && self.strategy_broker.supports_per_entry_ticks()
+            && (profit.is_some() != loss.is_some())
+            && stop.is_none()
+            && limit.is_none()
+            && !has_trailing;
+        if !matches!(quantity, StrategyExitQuantityArg::Full)
+            && (named_ticks
+                || (from_entry.is_empty()
+                    && (profit.is_some() || loss.is_some() || is_trailing_only)))
+        {
+            return self.eval_combined_exit(
+                StrategyExitLevels {
+                    profit,
+                    trail_points,
+                    ..levels
+                },
+                id,
+                from_entry,
+                quantity,
+                metadata,
+            );
+        }
         let is_omitted_relative_single = (profit.is_some() != loss.is_some())
             && stop.is_none()
             && limit.is_none()

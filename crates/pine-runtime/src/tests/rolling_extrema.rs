@@ -242,7 +242,7 @@ plot(lob)
 #[test]
 fn fill_recalculations_restore_cached_windows_and_keep_storage_bounded() {
     let hir = program(
-        r#"strategy("fill extrema", calc_on_order_fills=true, process_orders_on_close=true)
+        r#"strategy("fill extrema", calc_on_order_fills=true, process_orders_on_close=false)
 if bar_index > 260
     if bar_index == 270 and strategy.position_size == 0
         strategy.entry("long", strategy.long)

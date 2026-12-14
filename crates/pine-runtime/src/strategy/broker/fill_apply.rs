@@ -190,7 +190,7 @@ impl BrokerState {
         clippy::too_many_arguments,
         reason = "fill accounting and pending-entry exit policy"
     )]
-    fn apply_order_netting_with_exit_policy(
+    pub(super) fn apply_order_netting_with_exit_policy(
         &mut self,
         id: String,
         signed_quantity: f64,
@@ -311,7 +311,13 @@ impl BrokerState {
         if transition.close_quantity > 0.0 {
             if transition.close_quantity >= snapshot.signed_size.abs() {
                 if preserve_pending_entry_exits {
-                    self.order_book.retain_exits_for_pending_entries(Some(&id));
+                    self.order_book
+                        .retain_exits_for_pending_entries(Some(&id), &[]);
+                } else if transition.opened_trade.is_some() {
+                    self.order_book.retain_exits_for_pending_entries(
+                        Some(&id),
+                        &transition.closed_allocations,
+                    );
                 } else {
                     self.order_book.exits_mut().clear_all();
                 }
@@ -329,29 +335,33 @@ impl BrokerState {
                     .contract_value((fill_price - allocation.entry_price) * signed_qty)
                     - commission;
                 closed_entry_commission += allocation.entry_commission;
-                self.record_closed_trade_fill(ClosedTradeFill {
-                    entry_id: allocation.entry_id.clone(),
-                    exit_id: id.clone(),
-                    entry_fill: AllocatedEntryFill {
-                        extrema: allocation.extrema,
-                        entry_price: allocation.entry_price,
-                        entry_bar_index: allocation.entry_bar_index,
-                        entry_time: allocation.entry_time,
-                        entry_commission: allocation.entry_commission,
-                        entry_metadata: allocation.entry_metadata.clone(),
+                self.record_netting_fill(
+                    allocation.trade_key,
+                    ClosedTradeFill {
+                        entry_id: allocation.entry_id.clone(),
+                        exit_id: id.clone(),
+                        entry_fill: AllocatedEntryFill {
+                            extrema: allocation.extrema,
+                            entry_price: allocation.entry_price,
+                            entry_bar_index: allocation.entry_bar_index,
+                            entry_time: allocation.entry_time,
+                            entry_commission: allocation.entry_commission,
+                            entry_metadata: allocation.entry_metadata.clone(),
+                        },
+                        exit_bar_index: bar_index,
+                        exit_time: time,
+                        exit_price: fill_price,
+                        qty: signed_qty,
+                        profit,
+                        commission,
+                        close_metadata: metadata.clone(),
                     },
-                    exit_bar_index: bar_index,
-                    exit_time: time,
-                    exit_price: fill_price,
-                    qty: signed_qty,
-                    profit,
-                    commission,
-                    close_metadata: metadata.clone(),
-                });
+                );
             }
             self.apply_reduction_cash_and_position(
                 close_cash,
                 &transition.closed_allocations,
+                None,
                 transition.close_quantity,
                 closed_entry_commission,
                 bar_index,
@@ -362,6 +372,7 @@ impl BrokerState {
         if let Some(opened) = transition.opened_trade {
             let equity_on_entry = self.cash;
             self.cash += open_cash;
+            let key = self.trade_ledger.next_trade_key();
             self.append_generic_open_trade(
                 EntryFill {
                     id: id.clone(),
@@ -369,7 +380,11 @@ impl BrokerState {
                     time,
                     price: fill_price,
                     apply_slippage,
-                    qty: opened.quantity,
+                    // Subtract on the lot grid before computing percentages.
+                    // A binary remainder can truncate a half exit one lot short.
+                    qty: self
+                        .quantity_rules
+                        .remaining(filled, transition.close_quantity),
                     metadata: metadata.clone(),
                 },
                 fill_price,
@@ -377,6 +392,12 @@ impl BrokerState {
                 opened.direction,
                 equity_on_entry,
             );
+            if !preserve_pending_entry_exits {
+                // A strategy.order fill can activate a named exit in the
+                // same price path, just like a strategy.entry fill.
+                self.resolve_relative_exits(&id, bar_index, Some(key));
+                self.expand_entry_exits(&id, None);
+            }
         }
 
         let public_direction = match order_direction {
@@ -446,10 +467,12 @@ impl BrokerState {
         self.record_position_snapshot(fill.bar_index);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_reduction_cash_and_position(
         &mut self,
         cash_delta: f64,
         allocations: &[super::ledger::TradeAllocation],
+        exit: Option<(&str, &[super::pending_exits::ExitSlice])>,
         qty: f64,
         closed_entry_commission: f64,
         bar_index: usize,
@@ -465,7 +488,7 @@ impl BrokerState {
         } else {
             self.open_entry_commission -= closed_entry_commission;
         }
-        self.apply_trade_allocations_and_sync_position(allocations);
+        self.apply_trade_allocations_and_sync_position(allocations, exit);
         // Include final execution prices and exit fees before advancing the
         // next position's closed-equity baseline.
         self.observe_strategy_equity_extremes(price);

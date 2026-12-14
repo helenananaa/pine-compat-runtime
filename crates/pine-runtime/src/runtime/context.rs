@@ -455,11 +455,11 @@ impl<'a> HistoricalRuntime<'a> {
         offset: usize,
     ) -> PineValue {
         if offset > 0
-            && let Some(max_depth) = self.series_retention.max_depth_for(series_id)
+            && let Some(max_depth) = self.series_retention.declared_depth_for(series_id)
         {
             debug_assert!(
                 offset <= max_depth,
-                "runtime implicit history read offset {offset} exceeds declared retention {max_depth} for {series_id:?}"
+                "runtime implicit history read offset {offset} exceeds declared depth {max_depth} for {series_id:?}"
             );
         }
         self.series_store.read(series_id, offset)

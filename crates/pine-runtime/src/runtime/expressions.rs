@@ -50,110 +50,12 @@ impl<'a> HistoricalRuntime<'a> {
                 let value = self.eval_expr(expr)?;
                 eval_unary(*op, value)
             }
-            HirExprKind::Binary { op, left, right } => {
-                let string_equality = self
-                    .program
-                    .language_version
-                    .is_some_and(|version| version >= 5)
-                    && matches!(op, HirBinaryOp::Eq | HirBinaryOp::NotEq)
-                    && string_comparison_context(left.pine_type.kind, right.pine_type.kind);
-                let materialize_booleans = left.pine_type.kind == pine_ir::ValueKind::Bool
-                    && right.pine_type.kind == pine_ir::ValueKind::Bool
-                    && (left.pine_type.qualifier != pine_ir::Qualifier::Const
-                        || right.pine_type.qualifier != pine_ir::Qualifier::Const);
-                if self.uses_v6_semantics() {
-                    match op {
-                        HirBinaryOp::And => {
-                            let left = self.eval_expr(left)?;
-                            let left = if materialize_booleans {
-                                left.materialize_boolean()
-                            } else {
-                                left
-                            };
-                            if matches!(left, PineValue::Bool(false)) {
-                                self.advance_skipped_history(right)?;
-                                return Ok(PineValue::Bool(false));
-                            }
-                            let right = self.eval_expr(right)?;
-                            let right = if materialize_booleans {
-                                right.materialize_boolean()
-                            } else {
-                                right
-                            };
-                            return eval_binary_with_semantics(*op, left, right, true);
-                        }
-                        HirBinaryOp::Or => {
-                            let left = self.eval_expr(left)?;
-                            let left = if materialize_booleans {
-                                left.materialize_boolean()
-                            } else {
-                                left
-                            };
-                            if left.is_condition_true() {
-                                self.advance_skipped_history(right)?;
-                                return Ok(left);
-                            }
-                            let right = self.eval_expr(right)?;
-                            let right = if materialize_booleans {
-                                right.materialize_boolean()
-                            } else {
-                                right
-                            };
-                            return eval_binary_with_semantics(*op, left, right, true);
-                        }
-                        _ => {}
-                    }
-                }
-                let left = self.eval_expr(left)?;
-                let right = self.eval_expr(right)?;
-                let (left, right) = if string_equality {
-                    // Only the comparison consumes missing strings as empty.
-                    // Stored values and na() observations keep their missing identity.
-                    (
-                        string_comparison_value(left),
-                        string_comparison_value(right),
-                    )
-                } else if materialize_booleans {
-                    (left.materialize_boolean(), right.materialize_boolean())
-                } else {
-                    (left, right)
-                };
-                if self.program.language_version == Some(4)
-                    && matches!(op, HirBinaryOp::Eq | HirBinaryOp::NotEq)
-                    && matches!(
-                        (&left, &right),
-                        (PineValue::Bool(_), PineValue::Int(_) | PineValue::Float(_))
-                            | (PineValue::Int(_) | PineValue::Float(_), PineValue::Bool(_))
-                    )
-                {
-                    // v4 permits this comparison but keeps the operand types:
-                    // true == 1 and false == 0 are both false on TradingView.
-                    return Ok(PineValue::Bool(matches!(op, HirBinaryOp::NotEq)));
-                }
-                eval_binary_with_semantics(*op, left, right, self.uses_v6_semantics())?
-            }
+            HirExprKind::Binary { op, left, right } => self.eval_binary_expr(*op, left, right)?,
             HirExprKind::Ternary {
                 condition,
                 then_expr,
                 else_expr,
-            } => {
-                let (selected, skipped) = match self.eval_expr(condition)? {
-                    PineValue::Bool(true) | PineValue::ConstantBool { .. } => {
-                        (then_expr, else_expr)
-                    }
-                    PineValue::Bool(false) | PineValue::Na => (else_expr, then_expr),
-                    _ => return Ok(PineValue::Na),
-                };
-                if self.program.language_version.is_some_and(|v| v >= 5) {
-                    self.advance_ternary_history(skipped)?;
-                }
-                let value = self.eval_expr(selected)?;
-                if condition.pine_type.qualifier == pine_ir::Qualifier::Const {
-                    value
-                } else {
-                    value.materialize_boolean()
-                }
-            }
+            } => self.eval_ternary_expr(condition, then_expr, else_expr)?,
             HirExprKind::Switch { selector, arms } => {
                 self.eval_switch(selector.as_deref(), arms)?
             }
@@ -201,50 +103,9 @@ impl<'a> HistoricalRuntime<'a> {
                 type_name,
                 elements,
             } => self.eval_user_type_array_construct(type_name, elements)?,
-            HirExprKind::FieldAccess { value, index } => match self.eval_expr(value)? {
-                PineValue::UserType(fields) => fields.get(*index).cloned().unwrap_or(PineValue::Na),
-                PineValue::UserTypeRef(id) | PineValue::ChartPointRef(id) => {
-                    self.object_field(id, *index)?
-                }
-                PineValue::ChartPoint(point) => point.field(*index),
-                PineValue::Na if value.pine_type.kind == pine_ir::ValueKind::UserType => {
-                    return Err(RuntimeError {
-                        message: format!(
-                            "E_UDT_NA_FIELD: cannot access field {index} of an undefined (na) user-defined object"
-                        ),
-                    });
-                }
-                PineValue::Na if value.pine_type.kind == pine_ir::ValueKind::ChartPoint => {
-                    return Err(RuntimeError {
-                        message: format!(
-                            "E_CHART_POINT_NA_FIELD: cannot access field {index} of an undefined (na) chart.point"
-                        ),
-                    });
-                }
-                PineValue::Na => PineValue::Na,
-                _ => {
-                    return Err(RuntimeError {
-                        message: "field access receiver is not an object value".to_owned(),
-                    });
-                }
-            },
+            HirExprKind::FieldAccess { value, index } => self.eval_field_access(value, *index)?,
             HirExprKind::Block { statements, result } => {
-                for statement in statements {
-                    match self.eval_stmt(statement)? {
-                        StmtControl::None => {}
-                        StmtControl::Break => {
-                            return Err(
-                                self.raise_loop_control(crate::error::RuntimeLoopControl::Break)
-                            );
-                        }
-                        StmtControl::Continue => {
-                            return Err(
-                                self.raise_loop_control(crate::error::RuntimeLoopControl::Continue)
-                            );
-                        }
-                    }
-                }
-                self.eval_expr(result)?
+                self.eval_block_expr(statements, result)?
             }
             HirExprKind::Call {
                 callee,
@@ -272,6 +133,176 @@ impl<'a> HistoricalRuntime<'a> {
         } else {
             Ok(value)
         }
+    }
+
+    // `eval_expr_inner` sits on every level of expression recursion, so the
+    // larger arms live in separate frames. This keeps the deepest permitted
+    // expression within the thread stack, including unoptimized Windows builds.
+    #[inline(never)]
+    fn eval_binary_expr(
+        &mut self,
+        op: HirBinaryOp,
+        left: &HirExpr,
+        right: &HirExpr,
+    ) -> Result<PineValue, RuntimeError> {
+        let string_equality = self
+            .program
+            .language_version
+            .is_some_and(|version| version >= 5)
+            && matches!(op, HirBinaryOp::Eq | HirBinaryOp::NotEq)
+            && string_comparison_context(left.pine_type.kind, right.pine_type.kind);
+        let materialize_booleans = left.pine_type.kind == pine_ir::ValueKind::Bool
+            && right.pine_type.kind == pine_ir::ValueKind::Bool
+            && (left.pine_type.qualifier != pine_ir::Qualifier::Const
+                || right.pine_type.qualifier != pine_ir::Qualifier::Const);
+        if self.uses_v6_semantics() {
+            match op {
+                HirBinaryOp::And => {
+                    let left = self.eval_expr(left)?;
+                    let left = if materialize_booleans {
+                        left.materialize_boolean()
+                    } else {
+                        left
+                    };
+                    if matches!(left, PineValue::Bool(false)) {
+                        self.advance_skipped_history(right)?;
+                        return Ok(PineValue::Bool(false));
+                    }
+                    let right = self.eval_expr(right)?;
+                    let right = if materialize_booleans {
+                        right.materialize_boolean()
+                    } else {
+                        right
+                    };
+                    return eval_binary_with_semantics(op, left, right, true);
+                }
+                HirBinaryOp::Or => {
+                    let left = self.eval_expr(left)?;
+                    let left = if materialize_booleans {
+                        left.materialize_boolean()
+                    } else {
+                        left
+                    };
+                    if left.is_condition_true() {
+                        self.advance_skipped_history(right)?;
+                        return Ok(left);
+                    }
+                    let right = self.eval_expr(right)?;
+                    let right = if materialize_booleans {
+                        right.materialize_boolean()
+                    } else {
+                        right
+                    };
+                    return eval_binary_with_semantics(op, left, right, true);
+                }
+                _ => {}
+            }
+        }
+        let left = self.eval_expr(left)?;
+        let right = self.eval_expr(right)?;
+        let (left, right) = if string_equality {
+            // Only the comparison consumes missing strings as empty.
+            // Stored values and na() observations keep their missing identity.
+            (
+                string_comparison_value(left),
+                string_comparison_value(right),
+            )
+        } else if materialize_booleans {
+            (left.materialize_boolean(), right.materialize_boolean())
+        } else {
+            (left, right)
+        };
+        if self.program.language_version == Some(4)
+            && matches!(op, HirBinaryOp::Eq | HirBinaryOp::NotEq)
+            && matches!(
+                (&left, &right),
+                (PineValue::Bool(_), PineValue::Int(_) | PineValue::Float(_))
+                    | (PineValue::Int(_) | PineValue::Float(_), PineValue::Bool(_))
+            )
+        {
+            // v4 permits this comparison but keeps the operand types:
+            // true == 1 and false == 0 are both false on TradingView.
+            return Ok(PineValue::Bool(matches!(op, HirBinaryOp::NotEq)));
+        }
+        eval_binary_with_semantics(op, left, right, self.uses_v6_semantics())
+    }
+
+    #[inline(never)]
+    fn eval_ternary_expr(
+        &mut self,
+        condition: &HirExpr,
+        then_expr: &HirExpr,
+        else_expr: &HirExpr,
+    ) -> Result<PineValue, RuntimeError> {
+        let (selected, skipped) = match self.eval_expr(condition)? {
+            PineValue::Bool(true) | PineValue::ConstantBool { .. } => (then_expr, else_expr),
+            PineValue::Bool(false) | PineValue::Na => (else_expr, then_expr),
+            _ => return Ok(PineValue::Na),
+        };
+        if self.program.language_version.is_some_and(|v| v >= 5) {
+            self.advance_ternary_history(skipped)?;
+        }
+        let value = self.eval_expr(selected)?;
+        if condition.pine_type.qualifier == pine_ir::Qualifier::Const {
+            Ok(value)
+        } else {
+            Ok(value.materialize_boolean())
+        }
+    }
+
+    #[inline(never)]
+    fn eval_field_access(
+        &mut self,
+        value: &HirExpr,
+        index: usize,
+    ) -> Result<PineValue, RuntimeError> {
+        Ok(match self.eval_expr(value)? {
+            PineValue::UserType(fields) => fields.get(index).cloned().unwrap_or(PineValue::Na),
+            PineValue::UserTypeRef(id) | PineValue::ChartPointRef(id) => {
+                self.object_field(id, index)?
+            }
+            PineValue::ChartPoint(point) => point.field(index),
+            PineValue::Na if value.pine_type.kind == pine_ir::ValueKind::UserType => {
+                return Err(RuntimeError {
+                    message: format!(
+                        "E_UDT_NA_FIELD: cannot access field {index} of an undefined (na) user-defined object"
+                    ),
+                });
+            }
+            PineValue::Na if value.pine_type.kind == pine_ir::ValueKind::ChartPoint => {
+                return Err(RuntimeError {
+                    message: format!(
+                        "E_CHART_POINT_NA_FIELD: cannot access field {index} of an undefined (na) chart.point"
+                    ),
+                });
+            }
+            PineValue::Na => PineValue::Na,
+            _ => {
+                return Err(RuntimeError {
+                    message: "field access receiver is not an object value".to_owned(),
+                });
+            }
+        })
+    }
+
+    #[inline(never)]
+    fn eval_block_expr(
+        &mut self,
+        statements: &[pine_ir::HirStmt],
+        result: &HirExpr,
+    ) -> Result<PineValue, RuntimeError> {
+        for statement in statements {
+            match self.eval_stmt(statement)? {
+                StmtControl::None => {}
+                StmtControl::Break => {
+                    return Err(self.raise_loop_control(crate::error::RuntimeLoopControl::Break));
+                }
+                StmtControl::Continue => {
+                    return Err(self.raise_loop_control(crate::error::RuntimeLoopControl::Continue));
+                }
+            }
+        }
+        self.eval_expr(result)
     }
 
     fn eval_user_type_array_construct(

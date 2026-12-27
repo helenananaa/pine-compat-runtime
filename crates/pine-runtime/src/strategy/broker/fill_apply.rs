@@ -321,16 +321,19 @@ impl BrokerState {
             if transition.close_quantity >= snapshot.signed_size.abs() {
                 if origin == NettingOrigin::Entry {
                     self.order_book
-                        .retain_exits_for_pending_entries(Some(&id), &[]);
+                        .retain_exits_for_pending_entries(Some(&id), []);
                 } else if transition.opened_trade.is_some() {
                     self.order_book.retain_exits_for_pending_entries(
                         Some(&id),
-                        &transition.closed_allocations,
+                        transition
+                            .closed_allocations
+                            .iter()
+                            .map(|a| a.entry_id.as_str()),
                     );
                 } else {
                     // An exact offset consumes no later resting orders.
                     // Their attached exits can still trigger on this leg.
-                    self.order_book.retain_exits_for_pending_entries(None, &[]);
+                    self.order_book.retain_exits_for_pending_entries(None, []);
                 }
             }
             let mut closed_entry_commission = 0.0;

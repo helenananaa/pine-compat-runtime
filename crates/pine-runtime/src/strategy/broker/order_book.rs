@@ -190,19 +190,20 @@ impl OrderBook {
         self.prune_oca_membership();
     }
 
-    pub(super) fn retain_exits_for_pending_entries(
+    pub(super) fn retain_exits_for_pending_entries<'a>(
         &mut self,
         filling_entry_id: Option<&str>,
-        closed: &[super::ledger::TradeAllocation],
+        closed: impl IntoIterator<Item = &'a str>,
     ) {
         let mut pending_ids: HashSet<String> =
             self.entries.iter().map(|entry| entry.id.clone()).collect();
+        // A close-all or reversal retires the old trades' brackets.
+        // An outstanding entry reusing an old ID can still fill, but
+        // cannot inherit those brackets. Other entries keep their own.
+        for id in closed {
+            pending_ids.remove(id);
+        }
         if let Some(id) = filling_entry_id {
-            // A queued return to the old side does not extend the
-            // lifetime of the closed trade's exits past a reversal.
-            for allocation in closed {
-                pending_ids.remove(&allocation.entry_id);
-            }
             pending_ids.insert(id.to_owned());
         }
         self.exits.retain_for_pending_entries(&pending_ids);

@@ -326,8 +326,15 @@ impl BrokerState {
             );
         }
 
-        self.order_book
-            .retain_exits_for_pending_entries(filling_entry_id, &allocations);
+        // FIFO may show a different set of IDs in the public trades
+        // from the lots whose exit targets are still active.
+        self.order_book.retain_exits_for_pending_entries(
+            filling_entry_id,
+            self.trade_ledger
+                .exit_lots
+                .iter()
+                .map(|lot| lot.id.as_str()),
+        );
         self.apply_reduction_cash_and_position(
             self.contract_value(direction.signed_quantity(qty) * price) - exit_commission,
             &allocations,

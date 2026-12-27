@@ -380,7 +380,7 @@ impl BrokerState {
         if self.position_size == 0.0 {
             // Reversal cover only identifies orders whose size changed. Other
             // working entries can also own exits across a return to flat.
-            self.order_book.retain_exits_for_pending_entries(None, &[]);
+            self.order_book.retain_exits_for_pending_entries(None, []);
         } else if self.close_entries_rule == pine_ir::StrategyCloseEntriesRule::Any
             && !self.has_open_position_for_entry(&pending.from_entry)
         {

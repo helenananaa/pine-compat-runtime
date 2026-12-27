@@ -195,6 +195,23 @@ impl BrokerState {
             {
                 continue;
             }
+            // A newly eligible limit can already be marketable at this
+            // extreme. Do not wait for a retracement to the limit.
+            if pending.created_bar_index == bar_index
+                && mark == leg.from.price
+                && let PendingEntryKind::Limit { price } = pending.kind
+                && entry_limit_marketable(pending.direction, mark, price, verify)
+            {
+                candidates.push(entry_fill_candidate(
+                    pending,
+                    BrokerCandidatePhase::PathLeg,
+                    leg.index,
+                    mark,
+                    mark,
+                    generation,
+                ));
+                continue;
+            }
             candidates.extend(entry_leg_candidates(
                 pending, bar_index, path_kind, leg, verify, generation,
             ));
@@ -293,6 +310,12 @@ impl BrokerState {
             }
         }
         candidates
+    }
+
+    pub(crate) fn has_entry_at_open(&self, bar_index: usize, price: f64) -> bool {
+        self.collect_observed_price_candidates(bar_index, price, self.event_generation, false)
+            .iter()
+            .any(|candidate| candidate.event_kind == BrokerCandidateEvent::EntryOrOrderFill)
     }
 
     pub(super) fn collect_gap_candidates(

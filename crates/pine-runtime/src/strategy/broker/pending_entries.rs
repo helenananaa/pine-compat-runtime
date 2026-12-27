@@ -29,13 +29,16 @@ pub(super) enum PendingEntryKind {
 pub(super) struct PendingEntry {
     pub(super) id: String,
     pub(super) key: InternalOrderKey,
+    // Price amendments lose stop queue priority without changing the
+    // order identity used for cancellation, attachments and OCA.
+    pub(super) stop_sequence: u64,
     pub(super) origin: StrategyCommandOrigin,
     pub(super) direction: PendingEntryDirection,
     pub(super) kind: PendingEntryKind,
     pub(super) quantity: f64,
-    // Portion of a stop reversal originally intended to close the old side.
-    pub(super) stop_cover: f64,
-    pub(super) limit_placed_flat: bool,
+    // Portion of a resting reversal originally intended to close the old side.
+    pub(super) reversal_cover: f64,
+    pub(super) net_submitted_quantity: bool,
     pub(super) same_bar_percent_of_equity: Option<f64>,
     pub(super) created_bar_index: usize,
     pub(super) metadata: StrategyOrderMetadata,
@@ -43,6 +46,10 @@ pub(super) struct PendingEntry {
 }
 
 impl PendingEntry {
+    pub(super) fn is_reversal_stop(&self) -> bool {
+        self.reversal_cover > 0.0 && matches!(self.kind, PendingEntryKind::Stop { .. })
+    }
+
     #[allow(dead_code)]
     pub(super) fn trade_direction(&self) -> TradeDirection {
         match self.direction {
@@ -155,16 +162,16 @@ impl PendingEntryBook {
         Some((first.direction, size))
     }
 
-    pub(super) fn set_stop_cover(&mut self, id: &str, size: f64) {
+    pub(super) fn set_reversal_cover(&mut self, id: &str, size: f64) {
         if let Some(pending) = self.entries.iter_mut().find(|p| p.id == id) {
-            pending.stop_cover = size;
+            pending.reversal_cover = size;
         }
     }
 
     // A resting reversal keeps its transaction size when an exit gets
     // there first. Only the part still covering the old side can move
     // into the quantity to open. Replacement resets both components.
-    pub(super) fn release_stop_cover(
+    pub(super) fn release_reversal_cover(
         &mut self,
         prior: f64,
         closed: f64,
@@ -172,10 +179,13 @@ impl PendingEntryBook {
     ) -> std::collections::HashSet<String> {
         let mut ids = std::collections::HashSet::new();
         for entry in &mut self.entries {
-            if entry.stop_cover > 0.0 && entry.trade_direction().signed_quantity(prior) < 0.0 {
-                let released = closed.min(entry.stop_cover);
-                entry.stop_cover = rules.remaining(entry.stop_cover, released);
+            if entry.reversal_cover > 0.0 && entry.trade_direction().signed_quantity(prior) < 0.0 {
+                let released = closed.min(entry.reversal_cover);
+                entry.reversal_cover = rules.remaining(entry.reversal_cover, released);
                 entry.quantity += released;
+                // Once the covered side is gone, a new position must not
+                // add a second reversal to the same transaction.
+                entry.net_submitted_quantity = entry.reversal_cover == 0.0;
                 ids.insert(entry.id.clone());
             }
         }
@@ -777,8 +787,10 @@ impl PendingEntryBook {
         );
     }
 
-    pub(super) fn place_stop_long_with_metadata(
+    pub(super) fn place_entry_stop_with_metadata(
         &mut self,
+        direction: PendingEntryDirection,
+        placed_flat: bool,
         id: String,
         quantity: f64,
         price: f64,
@@ -794,48 +806,17 @@ impl PendingEntryBook {
             });
             return;
         }
-        self.place_long(
+        self.place_sized(
             LongEntryPlacement {
                 id,
-                direction: PendingEntryDirection::Long,
+                direction,
                 kind: PendingEntryKind::Stop { price },
                 quantity,
                 created_bar_index,
                 metadata,
                 origin: StrategyCommandOrigin::Entry,
             },
-            diagnostics,
-            allocate,
-        );
-    }
-
-    pub(super) fn place_stop_short_with_metadata(
-        &mut self,
-        id: String,
-        quantity: f64,
-        price: f64,
-        created_bar_index: usize,
-        metadata: StrategyOrderMetadata,
-        diagnostics: &mut Vec<RuntimeDiagnostic>,
-        allocate: &mut dyn FnMut() -> InternalOrderKey,
-    ) {
-        if !price.is_finite() {
-            diagnostics.push(RuntimeDiagnostic {
-                code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.entry` stop price must be finite".to_owned(),
-            });
-            return;
-        }
-        self.place_long(
-            LongEntryPlacement {
-                id,
-                direction: PendingEntryDirection::Short,
-                kind: PendingEntryKind::Stop { price },
-                quantity,
-                created_bar_index,
-                metadata,
-                origin: StrategyCommandOrigin::Entry,
-            },
+            placed_flat,
             diagnostics,
             allocate,
         );
@@ -1045,7 +1026,7 @@ impl PendingEntryBook {
     fn place_sized(
         &mut self,
         placement: LongEntryPlacement,
-        limit_placed_flat: bool,
+        placed_flat: bool,
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
@@ -1064,24 +1045,33 @@ impl PendingEntryBook {
         }) {
             self.entries.retain(|existing| existing.id != placement.id);
         }
-        let key = if let Some(existing) = self
+        let (key, stop_sequence) = if let Some(existing) = self
             .entries
             .iter()
             .find(|existing| existing.id == placement.id)
         {
-            existing.key
+            let seq = if matches!(placement.kind, PendingEntryKind::Stop { .. })
+                && placement.kind != existing.kind
+            {
+                allocate().0
+            } else {
+                existing.stop_sequence
+            };
+            (existing.key, seq)
         } else {
-            allocate()
+            let key = allocate();
+            (key, key.0)
         };
         let pending_entry = PendingEntry {
             id: placement.id,
             key,
+            stop_sequence,
             origin: placement.origin,
             direction: placement.direction,
             kind: placement.kind,
             quantity: placement.quantity,
-            stop_cover: 0.0,
-            limit_placed_flat,
+            reversal_cover: 0.0,
+            net_submitted_quantity: placed_flat,
             same_bar_percent_of_equity: None,
             created_bar_index: placement.created_bar_index,
             metadata: placement.metadata,

@@ -39,6 +39,7 @@ impl TradeDirection {
 pub(super) struct ExitLot {
     pub(super) key: u64,
     pub(super) id: String,
+    pub(super) entry_price: f64,
     pub(super) original_quantity: f64,
     pub(super) quantity: f64,
     pub(super) filled_exit_ids: Vec<String>,
@@ -140,6 +141,7 @@ impl TradeLedger {
         self.exit_lots.push(ExitLot {
             key: trade.key,
             id: trade.id.clone(),
+            entry_price: trade.entry_price,
             quantity: trade.quantity,
             original_quantity: trade.quantity,
             filled_exit_ids: Vec::new(),

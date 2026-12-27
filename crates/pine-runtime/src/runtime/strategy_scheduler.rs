@@ -452,12 +452,27 @@ impl HistoricalRuntime<'_> {
             ..bar
         };
         let mut deferred_at_open = 0..0;
+        let mut open_close_pending = false;
         for step in steps {
             self.strategy_scheduler.set_fill_step(step);
             let filled = self.apply_historical_fill_step(step, bar_index, open_bar);
             if filled {
                 self.strategy_broker
                     .flatten_if_risk_blocked(bar_index, bar.time, open_price);
+            }
+            // A resting price entry executable at this open belongs to
+            // the same observation as the close. Do not expose a false
+            // flat state that could cause Pine to cancel that entry.
+            if filled {
+                open_close_pending = self.program.strategy_settings.calc_on_order_fills
+                    && step == HistoricalFillStep::MarketClosesAtOpen
+                    && self.strategy_scheduler.last_host_bar.is_some()
+                    && self
+                        .strategy_broker
+                        .has_entry_at_open(bar_index, open_price);
+                if open_close_pending {
+                    continue;
+                }
             }
             self.recalculate_after_fill(filled, open_price)?;
             if step == HistoricalFillStep::MarketEntriesAtOpen
@@ -484,7 +499,13 @@ impl HistoricalRuntime<'_> {
                 }
             }
         }
-        self.walk_host_sequence(bar_index, bar.time, &sequence.bars, deferred_at_open)?;
+        self.walk_host_sequence(
+            bar_index,
+            bar.time,
+            &sequence.bars,
+            deferred_at_open,
+            open_close_pending,
+        )?;
         self.trace_strategy_phase(StrategyBarPhase::TradeExtremes);
         self.trace_strategy_phase(StrategyBarPhase::MarginCall);
         Ok(())
@@ -564,28 +585,15 @@ impl HistoricalRuntime<'_> {
         chart_time: i64,
         hosts: &[MagnifierHostBar],
         mut deferred_at_open: std::ops::Range<u64>,
+        open_close_pending: bool,
     ) -> Result<(), RuntimeError> {
         // Every host open is a new order observation, including an open equal to
         // the previous close. Orders placed at that close can fill at the open.
-        if let (Some(previous), Some(first)) =
-            (self.strategy_scheduler.last_host_bar, hosts.first())
-        {
-            let gap = MagnifierHostGap {
-                previous_close: previous.close,
-                next_open: first.bar.open,
-            };
-            self.observe_host_open_gap(
-                chart_bar_index,
-                chart_time,
-                first,
-                gap,
-                &mut deferred_at_open,
-            )?;
-        }
+        let mut last_close = self.strategy_scheduler.last_host_bar.map(|b| b.close);
         for (index, host) in hosts.iter().enumerate() {
-            if index > 0 {
+            if let Some(previous_close) = last_close {
                 let gap = MagnifierHostGap {
-                    previous_close: hosts[index - 1].bar.close,
+                    previous_close,
                     next_open: host.bar.open,
                 };
                 self.observe_host_open_gap(
@@ -594,8 +602,10 @@ impl HistoricalRuntime<'_> {
                     host,
                     gap,
                     &mut deferred_at_open,
+                    index == 0 && open_close_pending,
                 )?;
             }
+            last_close = Some(host.bar.close);
             self.walk_one_host_bar(
                 chart_bar_index,
                 chart_time,
@@ -617,6 +627,7 @@ impl HistoricalRuntime<'_> {
         host: &MagnifierHostBar,
         gap: MagnifierHostGap,
         deferred: &mut std::ops::Range<u64>,
+        mut filled: bool,
     ) -> Result<(), RuntimeError> {
         let cutoff = if deferred.is_empty() {
             self.strategy_broker.next_order_sequence()
@@ -649,6 +660,7 @@ impl HistoricalRuntime<'_> {
             short_blocked_at_path_start: short_blocked,
         };
         let mut steps = 0_u32;
+        let mut prior_trail_filled = false;
         loop {
             steps += 1;
             if steps > 10_000 {
@@ -671,24 +683,30 @@ impl HistoricalRuntime<'_> {
                     chart_time,
                     fill_price,
                 );
+                filled = true;
+                prior_trail_filled |= carried_trail;
+            }
+        }
+        // The price entries may have been blocked or canceled. A market
+        // close in this batch still warrants one pass in that case.
+        if filled {
+            self.recalculate_after_fill(true, gap.next_open)?;
+        }
+        if prior_trail_filled
+            && deferred.is_empty()
+            && self.program.strategy_settings.calc_on_order_fills
+            && self.strategy_broker.position_size() == 0.0
+        {
+            let before = self.strategy_broker.public_fill_event_count();
+            self.strategy_broker.fill_same_bar_market_entries(
+                chart_bar_index,
+                chart_time,
+                gap.next_open,
+            );
+            if self.strategy_broker.public_fill_event_count() > before {
+                let start = self.strategy_broker.next_order_sequence();
                 self.recalculate_after_fill(true, gap.next_open)?;
-                if carried_trail
-                    && deferred.is_empty()
-                    && self.program.strategy_settings.calc_on_order_fills
-                    && self.strategy_broker.position_size() == 0.0
-                {
-                    let before = self.strategy_broker.public_fill_event_count();
-                    self.strategy_broker.fill_same_bar_market_entries(
-                        chart_bar_index,
-                        chart_time,
-                        gap.next_open,
-                    );
-                    if self.strategy_broker.public_fill_event_count() > before {
-                        let start = self.strategy_broker.next_order_sequence();
-                        self.recalculate_after_fill(true, gap.next_open)?;
-                        *deferred = start..self.strategy_broker.next_order_sequence();
-                    }
-                }
+                *deferred = start..self.strategy_broker.next_order_sequence();
             }
         }
         Ok(())
@@ -728,9 +746,9 @@ impl HistoricalRuntime<'_> {
         let short_blocked = self.strategy_broker.same_side_short_entry_blocked();
         for leg in path.legs() {
             let mut mark = leg.from.price;
-            if leg.index > 0
-                && (self.program.strategy_settings.calc_on_order_fills
-                    || self.current_bar_update_kind == crate::BarUpdateKind::Forming)
+            let mut filled_on_leg = false;
+            if self.program.strategy_settings.calc_on_order_fills
+                || (leg.index > 0 && self.current_bar_update_kind == crate::BarUpdateKind::Forming)
             {
                 // The v4 historical broker has a fill opportunity at the
                 // high and low after the open. Orders created by a fill at
@@ -740,11 +758,14 @@ impl HistoricalRuntime<'_> {
                 let before = self.strategy_broker.public_fill_event_count();
                 self.strategy_broker
                     .fill_same_bar_market_closes(chart_bar_index, chart_time, mark);
-                self.strategy_broker.fill_same_bar_market_entries(
-                    chart_bar_index,
-                    chart_time,
-                    mark,
-                );
+                let closed = self.strategy_broker.public_fill_event_count() > before;
+                if leg.index > 0 {
+                    self.strategy_broker.fill_same_bar_market_entries(
+                        chart_bar_index,
+                        chart_time,
+                        mark,
+                    );
+                }
                 let filled = self.strategy_broker.public_fill_event_count() > before;
                 if filled {
                     self.strategy_broker
@@ -754,8 +775,17 @@ impl HistoricalRuntime<'_> {
                 // Exits created by its script pass first see the next extreme
                 // (or the next open). Existing orders can still cross on this leg.
                 let start = self.strategy_broker.next_order_sequence();
-                self.recalculate_after_fill(filled, mark)?;
-                deferred_exits = start..self.strategy_broker.next_order_sequence();
+                // A close and pending price orders on this leg are
+                // observed together. An intervening flat script pass
+                // could cancel orders which have already crossed.
+                if closed {
+                    filled_on_leg = true;
+                } else {
+                    self.recalculate_after_fill(filled, mark)?;
+                }
+                if leg.index > 0 || filled {
+                    deferred_exits = start..self.strategy_broker.next_order_sequence();
+                }
             }
             let mut cutoff = self.strategy_broker.next_order_sequence();
             self.strategy_scheduler.set_host_path_cursor(
@@ -837,8 +867,15 @@ impl HistoricalRuntime<'_> {
                         chart_time,
                         fill_price,
                     );
-                    self.recalculate_after_fill(true, mark)?;
+                    filled_on_leg = true;
                 }
+            }
+            // Execute the orders already active on this leg, including
+            // pre-attached brackets, before exposing the observation to
+            // Pine. It values the position at the endpoint, while fills
+            // keep their execution prices. New orders see the next leg.
+            if filled_on_leg {
+                self.recalculate_after_fill(true, leg.to.price)?;
             }
         }
         Ok(())

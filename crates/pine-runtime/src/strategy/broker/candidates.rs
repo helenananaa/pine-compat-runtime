@@ -195,6 +195,23 @@ impl BrokerState {
             {
                 continue;
             }
+            // A newly eligible limit can already be marketable at this
+            // extreme. Do not wait for a retracement to the limit.
+            if pending.created_bar_index == bar_index
+                && mark == leg.from.price
+                && let PendingEntryKind::Limit { price } = pending.kind
+                && entry_limit_marketable(pending.direction, mark, price, verify)
+            {
+                candidates.push(entry_fill_candidate(
+                    pending,
+                    BrokerCandidatePhase::PathLeg,
+                    leg.index,
+                    mark,
+                    mark,
+                    generation,
+                ));
+                continue;
+            }
             candidates.extend(entry_leg_candidates(
                 pending, bar_index, path_kind, leg, verify, generation,
             ));
@@ -270,7 +287,35 @@ impl BrokerState {
             candidates.push(candidate);
         }
         candidates.sort_by(|left, right| cmp_candidates(left, right, Some(leg)));
+        // At one intrabar crossing from flat, a stop opens the trade and
+        // the opposing limit nets it. Leave other events in their slots.
+        if self.position_size == 0.0 && candidates.len() > 1 && verify == 0.0 {
+            let rising = leg.to.price > leg.from.price;
+            for tied in candidates.chunk_by_mut(|a, b| a.crossing_price == b.crossing_price) {
+                if tied.len() < 2 {
+                    continue;
+                }
+                sort_candidate_slots(tied, |candidate| {
+                    if candidate.event_kind != BrokerCandidateEvent::EntryOrOrderFill {
+                        return None;
+                    }
+                    let pending = self.order_book.entries().find_by_id(&candidate.public_id)?;
+                    let buy = pending.direction == PendingEntryDirection::Long;
+                    match pending.kind {
+                        PendingEntryKind::Stop { .. } if buy == rising => Some(0.0),
+                        PendingEntryKind::Limit { .. } if buy != rising => Some(1.0),
+                        _ => None,
+                    }
+                });
+            }
+        }
         candidates
+    }
+
+    pub(crate) fn has_entry_at_open(&self, bar_index: usize, price: f64) -> bool {
+        self.collect_observed_price_candidates(bar_index, price, self.event_generation, false)
+            .iter()
+            .any(|candidate| candidate.event_kind == BrokerCandidateEvent::EntryOrOrderFill)
     }
 
     pub(super) fn collect_gap_candidates(
@@ -437,15 +482,18 @@ impl BrokerState {
         if !realtime
             && self.position_size != 0.0
             && candidates.len() > 1
-            && self.order_book.entries().iter().any(|p| p.stop_cover > 0.0)
+            && self
+                .order_book
+                .entries()
+                .iter()
+                .any(|p| p.is_reversal_stop())
         {
             sort_candidate_slots(&mut candidates, |candidate| {
                 let level = match candidate.event_kind {
                     BrokerCandidateEvent::EntryOrOrderFill => {
-                        let entry =
-                            self.order_book.entries().iter().find(|p| {
-                                p.key == candidate.stable_order_key && p.stop_cover > 0.0
-                            })?;
+                        let entry = self.order_book.entries().iter().find(|p| {
+                            p.key == candidate.stable_order_key && p.is_reversal_stop()
+                        })?;
                         let PendingEntryKind::Stop { price } = entry.kind else {
                             return None;
                         };
@@ -581,7 +629,11 @@ fn entry_fill_candidate(
         path_leg,
         crossing_price,
         fill_price_or_mark: fill_price,
-        creation_sequence: pending.key.0,
+        creation_sequence: if matches!(pending.kind, PendingEntryKind::Stop { .. }) {
+            pending.stop_sequence
+        } else {
+            pending.key.0
+        },
         stable_order_key: pending.key,
         observed_generation: generation,
         origin: pending.origin,

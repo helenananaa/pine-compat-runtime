@@ -46,7 +46,7 @@ impl RuntimeMetadata {
             request_dependencies: OnceLock::new(),
         };
         if program.script_mode == pine_ir::ScriptMode::Strategy
-            && program.language_version.is_some_and(|v| v >= 5)
+            && program.language_version.is_some_and(|v| v >= 4)
             && !metadata.history.is_empty()
         {
             let mut seen = HashSet::new();

@@ -12486,6 +12486,271 @@ plot(strategy.equity)
 }
 
 #[test]
+fn resting_order_exit_covers_later_fills_under_each_entry_id() {
+    let source = SourceFile::new(
+        "order-exit.pine",
+        r#"//@version=5
+strategy("resting orders")
+if bar_index == 0 or bar_index == 2
+    strategy.order("A", strategy.long, qty=1, limit=98)
+    strategy.exit("X", "A", stop=90, limit=120)
+    strategy.order("B", strategy.long, qty=2, limit=96)
+    strategy.exit("X", "B", stop=90, limit=120)
+"#,
+    );
+    let bars = [
+        bar(100.),
+        bar_ohlc(100., 102., 95., 100.),
+        bar(100.),
+        bar_ohlc(100., 101., 97., 100.),
+        bar_ohlc(100., 102., 95., 99.),
+        bar_ohlc(99., 100., 89., 90.),
+    ];
+    let analysis = analyze_source(&source);
+    let result = run_historical(&analysis.hir.unwrap(), &bars).unwrap();
+    let s = result.strategy.unwrap();
+    assert!(s.diagnostics.is_empty(), "{:?}", s.diagnostics);
+    assert_eq!(
+        s.trades
+            .iter()
+            .map(|t| (t.entry_bar_index, t.qty))
+            .collect::<Vec<_>>(),
+        [(1, 1.), (1, 2.), (3, 1.), (4, 2.)]
+    );
+    assert!(
+        s.trades
+            .iter()
+            .all(|t| t.exit_bar_index == 5 && t.exit_price == 90.)
+    );
+    assert_eq!(s.position.last().unwrap().size, 0.);
+}
+
+#[test]
+fn opposite_stops_placed_flat_net_their_submitted_quantities() {
+    for sign in [1., -1.] {
+        let source = SourceFile::new(
+            "opposite-stops.pine",
+            format!(
+                r#"//@version=5
+strategy("two stops")
+if bar_index == 0
+    strategy.entry("A", strategy.{a}, qty=5, stop={entry})
+    strategy.exit("XA", "A", stop={protect})
+if bar_index == 1
+    strategy.entry("B", strategy.{b}, qty=3, stop={reduce})
+"#,
+                a = if sign > 0. { "long" } else { "short" },
+                b = if sign > 0. { "short" } else { "long" },
+                entry = 100. + 4. * sign,
+                reduce = 100. - 4. * sign,
+                protect = 100. - 9. * sign,
+            ),
+        );
+        let bars = [
+            bar(100.),
+            bar(100.),
+            bar(100. + 4. * sign),
+            bar(100. - 4. * sign),
+            bar(100. - 9. * sign),
+        ];
+        let analysis = analyze_source(&source);
+        let result = run_historical(&analysis.hir.unwrap(), &bars).unwrap();
+        let s = result.strategy.unwrap();
+        assert!(s.diagnostics.is_empty(), "{:?}", s.diagnostics);
+        assert_eq!(s.orders[1].qty, 3.);
+        assert_eq!(s.position[1].bar_index, 3);
+        assert_eq!(s.position[1].size, 2. * sign);
+        assert_eq!(s.trades.len(), 2);
+        assert_eq!(s.trades[0].exit_id, "B");
+        assert_eq!(s.trades[0].qty, 3. * sign);
+        assert_eq!(s.trades[1].exit_id, "XA");
+        assert_eq!(s.trades[1].qty, 2. * sign);
+        assert_eq!(s.position.last().unwrap().size, 0.);
+    }
+}
+
+#[test]
+fn a_separate_close_preserves_the_size_of_a_resting_reversal() {
+    for (side, reverse, price, expected) in [
+        ("short", "long", "stop=11", 7.),
+        ("short", "long", "limit=9", 7.),
+        ("short", "long", "stop=11, limit=11.5", 7.),
+        ("long", "short", "stop=9", -7.),
+        ("long", "short", "limit=11", -7.),
+        ("long", "short", "stop=9, limit=8.5", -7.),
+    ] {
+        for (close, remaining) in [
+            ("strategy.close(\"A\")", 0.),
+            ("strategy.close(\"A\", qty=2)", 2.),
+        ] {
+            let s = run_fill_path_fixture(
+                "resting-reversal.pine",
+                &format!(
+                    r#"//@version=5
+strategy("resting reversal")
+if bar_index == 0
+    strategy.entry("A", strategy.{side}, qty=4)
+if bar_index == 1
+    strategy.entry("B", strategy.{reverse}, qty=3, {price})
+    {close}
+"#
+                ),
+                &[bar(10.), bar(10.), bar(10.), bar_ohlc(10., 12., 8., 10.)],
+            );
+            let sign = f64::signum(expected);
+            assert_eq!(
+                s.position.last().unwrap().size,
+                expected - sign * remaining,
+                "{side} {price} {close}"
+            );
+            assert_eq!(s.trades[0].qty, -sign * (4. - remaining));
+            if remaining > 0. {
+                assert_eq!(s.trades[1].qty, -sign * remaining);
+                assert_eq!(s.trades[1].exit_bar_index, 3);
+                assert_eq!(s.trades[1].exit_id, "B");
+            }
+        }
+    }
+}
+
+#[test]
+fn repricing_stops_changes_crossing_priority_while_renewing_them_preserves_it() {
+    for (first_entry, prior_price, wins) in [
+        (true, 12, false),
+        (false, 12, true),
+        (true, 11, true),
+        (false, 11, false),
+    ] {
+        let pair = |entry_first: bool, price| {
+            let entry = format!(r#"strategy.entry("R",strategy.long,qty=1,stop={price})"#);
+            let exit = format!(r#"strategy.exit("X","S",stop={price})"#);
+            if entry_first {
+                format!("{entry}\n    {exit}")
+            } else {
+                format!("{exit}\n    {entry}")
+            }
+        };
+        let s = run_fill_path_fixture(
+            "stop-priority.pine",
+            &format!(
+                r#"//@version=5
+strategy("stop priority")
+if bar_index==0
+    strategy.entry("S",strategy.short,qty=1)
+if bar_index==1
+    {}
+if bar_index==2
+    {}
+if bar_index==3
+    strategy.close_all()
+"#,
+                pair(first_entry, prior_price),
+                pair(!first_entry, 11)
+            ),
+            &[
+                bar(10.),
+                bar(10.),
+                bar(10.),
+                bar_ohlc(10., 11.5, 9.5, 11.),
+                bar(11.),
+            ],
+        );
+        // Both paths finish long two units, but only an entry-first
+        // crossing creates a second trade under the triggered exit ID.
+        assert_eq!(s.trades[0].exit_id, if wins { "R" } else { "X" });
+        assert_eq!(s.trades[1].id, "R");
+        if wins {
+            assert_eq!(s.trades[1].qty, 1.);
+            assert_eq!(s.trades[2].id, "X");
+        } else {
+            assert_eq!(s.trades[1].qty, 2.);
+            assert_eq!(s.trades.len(), 2);
+        }
+    }
+}
+
+#[test]
+fn a_reversal_does_not_grow_when_a_new_trade_opens_after_the_close() {
+    let s = run_fill_path_fixture(
+        "reversal-reentry.pine",
+        r#"//@version=5
+strategy("resting reversal and reentry")
+if bar_index == 0
+    strategy.entry("First", strategy.long, qty=2)
+if bar_index == 1
+    strategy.entry("Reverse", strategy.short, qty=1, stop=9, limit=8.5)
+    strategy.close("First")
+if bar_index == 2
+    strategy.entry("Second", strategy.long, qty=1)
+"#,
+        &[bar(10.), bar(10.), bar(10.), bar(10.), bar(9.)],
+    );
+    assert_eq!(s.trades.len(), 2);
+    assert_eq!(s.trades[1].id, "Second");
+    assert_eq!(s.trades[1].exit_id, "Reverse");
+    assert_eq!(s.orders.last().unwrap().qty, 3.);
+    assert_eq!(s.position.last().unwrap().size, -2.);
+}
+
+#[test]
+fn flattening_order_preserves_another_resting_orders_bracket() {
+    let strategy = run_fill_path_fixture(
+        "two-sell-orders.pine",
+        r#"//@version=5
+strategy("two sell orders")
+if bar_index == 0
+    strategy.order("Base", strategy.long, qty=1)
+if bar_index == 1
+    strategy.order("Offset", strategy.short, qty=1, limit=101)
+    strategy.exit("X", "Offset", stop=105, limit=90)
+    strategy.order("New", strategy.short, qty=1, limit=103)
+    strategy.exit("X", "New", stop=105, limit=90)
+"#,
+        &[bar(100.), bar(100.), bar_ohlc(100., 107., 99., 106.)],
+    );
+    assert_eq!(
+        fill_path_order_ids(&strategy),
+        ["Base", "Offset", "New", "X"]
+    );
+    assert_eq!(strategy.trades.len(), 2);
+    assert_eq!(strategy.trades[0].exit_id, "Offset");
+    assert_eq!(strategy.trades[1].id, "New");
+    assert_eq!(strategy.trades[1].exit_price, 105.);
+    assert_eq!(strategy.position.last().unwrap().size, 0.);
+}
+
+#[test]
+fn repeated_unnamed_tick_brackets_use_original_size_once_per_exit_id() {
+    let strategy = run_fill_path_fixture(
+        "partial-ticks.pine",
+        r#"//@version=5
+strategy("partial ticks")
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=100)
+if strategy.position_size > 0
+    strategy.exit("A", qty_percent=5, profit=100, loss=500)
+    strategy.exit("B", qty_percent=8, profit=200, loss=500)
+if bar_index == 4
+    strategy.close_all()
+"#,
+        &[
+            bar(100.),
+            bar(100.),
+            bar(101.),
+            bar(102.),
+            bar(103.),
+            bar(103.),
+        ],
+    );
+    assert_eq!(
+        strategy.trades.iter().map(|t| t.qty).collect::<Vec<_>>(),
+        [5., 8., 87.]
+    );
+    assert_eq!(strategy.trades[0].exit_id, "A");
+    assert_eq!(strategy.trades[1].exit_id, "B");
+}
+
+#[test]
 fn pending_limit_exit_survives_unrelated_flattening_and_same_id_updates() {
     // L is repriced after S closes. Only an existing L can own XL at submission.
     for (working, cancel, immediate) in [
@@ -15335,7 +15600,7 @@ fn strategy_fill_path_low_first_short_fills_stop_then_limit() {
 }
 
 #[test]
-fn strategy_fill_path_same_price_uses_creation_order_not_family_rank() {
+fn strategy_fill_path_opposite_stops_precede_limits_at_the_same_crossing() {
     let strategy = run_fill_path_fixture(
         "strategy_fill_path_same_price_creation_order.pine",
         include_str!(
@@ -15343,14 +15608,18 @@ fn strategy_fill_path_same_price_uses_creation_order_not_family_rank() {
         ),
         &[bar(10.0), bar_ohlc(10.0, 11.0, 8.0, 9.0), bar(9.0)],
     );
-    assert_eq!(fill_path_order_ids(&strategy), vec!["LIM", "STP"]);
+    assert_eq!(fill_path_order_ids(&strategy), vec!["STP", "LIM"]);
     assert_eq!(strategy.orders[0].bar_index, 1);
     assert_eq!(strategy.orders[0].price, 10.8);
-    assert_eq!(strategy.orders[0].direction, "strategy.short");
+    assert_eq!(strategy.orders[0].direction, "strategy.long");
     assert_eq!(strategy.orders[1].bar_index, 1);
     assert_eq!(strategy.orders[1].price, 10.8);
-    assert_eq!(strategy.orders[1].direction, "strategy.long");
-    assert_eq!(strategy.position.last().unwrap().size, 1.0);
+    assert_eq!(strategy.orders[1].direction, "strategy.short");
+    assert_eq!(strategy.orders[1].qty, 1.);
+    assert_eq!(strategy.trades.len(), 1);
+    assert_eq!(strategy.trades[0].id, "STP");
+    assert_eq!(strategy.trades[0].exit_id, "LIM");
+    assert_eq!(strategy.position.last().unwrap().size, 0.);
 }
 
 #[test]
@@ -15457,6 +15726,80 @@ if bar_index==0
             strategy.trades[0].exit_price
         ),
         (10., 10.)
+    );
+}
+
+#[test]
+fn attached_marketable_limits_use_the_open_when_new_lots_fill_in_a_gap() {
+    for command in ["entry", "order"] {
+        let strategy = run_fill_path_fixture(
+            "attached-at-open.pine",
+            &format!(
+                r#"//@version=5
+strategy("attached at open", pyramiding=5)
+if bar_index == 0
+    strategy.{command}("A", strategy.long, qty=1, limit=13)
+    strategy.exit("X", "A", limit=11.6)
+"#
+            ),
+            &[bar(12.34), bar_ohlc(12.35, 12.88, 12., 12.88)],
+        );
+        assert_eq!(strategy.trades.len(), 1);
+        assert_eq!(strategy.trades[0].entry_price, 12.35);
+        assert_eq!(strategy.trades[0].exit_price, 12.35);
+    }
+}
+
+#[test]
+fn fifo_tick_brackets_follow_the_source_lots_after_reusing_an_id() {
+    let strategy = run_fill_path_fixture(
+        "reused-lot.pine",
+        r#"//@version=5
+strategy("reused lot", pyramiding=5)
+if bar_index==0
+    strategy.entry("A", strategy.long, qty=2)
+if bar_index==1
+    strategy.entry("B", strategy.long, qty=3)
+if bar_index==2 or bar_index==3
+    strategy.entry("C", strategy.long, qty=4)
+if bar_index>=2
+    strategy.exit("XC", "C", profit=36, loss=120)
+    strategy.exit("XA", "A", profit=36, loss=120)
+    strategy.exit("XB", "B", profit=36, loss=120)
+"#,
+        &[
+            bar(12.30),
+            bar(12.22),
+            bar(12.1),
+            bar_ohlc(11.78, 12.24, 11.70, 11.77),
+            bar_ohlc(11.77, 12.11, 11.68, 11.92),
+            bar_ohlc(11.96, 12.94, 11.95, 12.54),
+        ],
+    );
+    // The first XC closes A and part of B in the public trade list.
+    // The second C must use 11.77, while A retains its own 12.22 basis.
+    let exits: Vec<_> = strategy
+        .trades
+        .iter()
+        .map(|t| {
+            (
+                t.exit_id.as_str(),
+                (t.exit_price * 100.).round() as i64,
+                t.qty,
+            )
+        })
+        .collect();
+    assert_eq!(
+        exits,
+        [
+            ("XC", 1214, 2.),
+            ("XC", 1214, 2.),
+            ("XC", 1213, 1.),
+            ("XC", 1213, 3.),
+            ("XB", 1246, 1.),
+            ("XB", 1246, 2.),
+            ("XA", 1258, 2.),
+        ]
     );
 }
 
@@ -15844,6 +16187,140 @@ fn strategy_fill_path_margin_invalidates_entry() {
         !ids.contains(&"NX"),
         "margin must invalidate the stale stop entry: {ids:?}"
     );
+}
+
+#[test]
+fn historical_price_fills_expose_the_endpoint_and_only_prearmed_exits_can_use_the_leg() {
+    for sign in [1., -1.] {
+        for armed in [false, true] {
+            let attach = if armed {
+                r#"strategy.exit("XB","B",profit=300)"#
+            } else {
+                ""
+            };
+            let side = if sign > 0. { "long" } else { "short" };
+            let strategy = run_fill_path_fixture(
+                "fill-recalculation.pine",
+                &format!(
+                    r#"//@version=5
+strategy("price fills", pyramiding=7, initial_capital=100000, calc_on_order_fills=true)
+if bar_index==0
+    strategy.entry("A",strategy.{side},qty=1,limit={first})
+if bar_index==1 and strategy.opentrades==1 and strategy.closedtrades==0
+    strategy.entry("B",strategy.{side},qty=strategy.equity==99994 ? 2 : 5,limit={second})
+    {attach}
+if bar_index==1 and strategy.opentrades==2
+    strategy.exit("XB","B",profit=300)
+    strategy.entry("C",strategy.{side},qty=4,limit={third})
+if bar_index==2
+    strategy.cancel_all()
+    strategy.close_all()
+"#,
+                    first = 100. - 4. * sign,
+                    second = 100. - 6. * sign,
+                    third = 100. - 9. * sign
+                ),
+                &[
+                    bar(100.),
+                    if sign > 0. {
+                        bar_ohlc(100., 102., 90., 98.)
+                    } else {
+                        bar_ohlc(100., 110., 98., 102.)
+                    },
+                    bar(100. - 2. * sign),
+                    bar(100.),
+                ],
+            );
+            let t = &strategy.trades;
+            assert_eq!(t.len(), 3, "{side} {armed}");
+            assert_eq!(t[0].entry_price, 100. - 4. * sign);
+            assert_eq!(t[1].entry_price, 100. - 10. * sign);
+            assert_eq!(t[0].exit_price, 100. - sign * if armed { 7. } else { 2. });
+            assert_eq!(t[0].exit_bar_index, if armed { 1 } else { 2 });
+            assert_eq!(t[1].exit_price, t[0].exit_price);
+            assert_eq!(t[2].qty, sign);
+            assert_eq!(t[2].exit_bar_index, if armed { 3 } else { 2 });
+        }
+    }
+}
+
+#[test]
+fn close_all_and_a_resting_entry_share_the_observation_but_not_the_old_bracket() {
+    for (id, expected_price) in [("A", 100.), ("B", 93.)] {
+        let s = run_fill_path_fixture(
+            "close-and-reenter.pine",
+            &format!(
+                r#"//@version=5
+strategy("close, then enter", pyramiding=6, calc_on_order_fills=true)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1,limit=96)
+if bar_index==1 and strategy.position_size==1
+    strategy.entry("{id}",strategy.long,qty=2,limit=96)
+    strategy.exit("X","{id}",profit=300)
+    strategy.close_all()
+if bar_index==1 and strategy.position_size==0
+    strategy.cancel_all()
+if bar_index==1 and strategy.position_size==2
+    strategy.close_all()
+"#
+            ),
+            &[bar(100.), bar_ohlc(100., 102., 90., 98.), bar(100.)],
+        );
+        assert_eq!(s.trades.len(), 2);
+        assert_eq!(s.trades[0].exit_price, 90.);
+        assert_eq!(s.trades[1].entry_price, 90.);
+        assert_eq!(s.trades[1].exit_price, expected_price);
+        assert_eq!(s.trades[1].qty, 2.);
+    }
+}
+
+#[test]
+fn close_all_uses_live_bracket_ids_even_when_fifo_reports_a_different_trade() {
+    let s = run_fill_path_fixture(
+        "close-lot-id.pine",
+        r#"//@version=5
+strategy("close lot ids",pyramiding=4,calc_on_order_fills=true)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1)
+    strategy.entry("B",strategy.long,qty=1)
+if bar_index==1
+    strategy.exit("First","B",limit=101)
+if bar_index==2 and strategy.closedtrades==1
+    strategy.entry("B",strategy.long,qty=2,limit=97)
+    strategy.exit("Next","B",profit=300)
+    strategy.close_all()
+"#,
+        &[bar(100.), bar(100.), bar_ohlc(100., 101., 95., 100.)],
+    );
+    assert_eq!(s.trades.len(), 3);
+    assert_eq!(s.trades[0].id, "A");
+    assert_eq!(s.trades[0].exit_id, "First");
+    assert_eq!(s.trades[1].id, "B");
+    assert_eq!(s.trades[1].exit_price, 101.);
+    assert_eq!(s.trades[2].entry_price, 97.);
+    assert_eq!(s.trades[2].exit_id, "Next");
+    assert_eq!(s.trades[2].qty, 2.);
+}
+
+#[test]
+fn market_close_at_open_cannot_cancel_an_already_executable_entry() {
+    let s = run_fill_path_fixture(
+        "opening-batch.pine",
+        r#"//@version=5
+strategy("opening batch",pyramiding=3,calc_on_order_fills=true)
+if bar_index==0
+    strategy.entry("A",strategy.long,qty=1)
+if bar_index==2
+    strategy.entry("B",strategy.long,qty=2,limit=96)
+    strategy.close_all()
+if bar_index==3 and strategy.position_size==0
+    strategy.cancel_all()
+"#,
+        &[bar(100.), bar(100.), bar(100.), bar(95.)],
+    );
+    assert_eq!(s.trades.len(), 1);
+    assert_eq!(s.position.last().unwrap().size, 2.);
+    assert_eq!(s.orders.last().unwrap().price, 95.);
 }
 
 #[test]

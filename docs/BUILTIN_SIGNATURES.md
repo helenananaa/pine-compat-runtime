@@ -1985,7 +1985,7 @@ Rules:
   before the window size is applied; non-numeric length arguments remain
   rejected. `ta.sma`, `ta.hma`, and `ta.vwma` length stay integer-compatible.
 - `ta.hma` composes `ta.wma`-style windows as
-  `wma(2 * wma(source, length / 2) - wma(source, length), round(sqrt(length)))`.
+  `wma(2 * wma(source, max(floor(length / 2), 1)) - wma(source, length), floor(sqrt(length)))`.
   Named/reordered `source`/`length` arguments bind to the same staged window
   state. Its `length` argument is integer-compatible.
 - `ta.swma` returns a fixed four-bar symmetric weighted average using weights

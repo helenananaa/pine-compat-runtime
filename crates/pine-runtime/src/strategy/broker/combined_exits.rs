@@ -80,11 +80,10 @@ impl BrokerState {
         let per_entry = !all
             && !order
             && self.supports_per_entry_ticks()
-            && quantity != ExitQuantityRequest::Full
             && spec.limit.is_none()
             && spec.stop.is_none()
             && spec.trail_offset.is_none()
-            && (spec.profit.is_some() != spec.loss.is_some());
+            && (spec.profit.is_some() || spec.loss.is_some());
         if per_entry {
             if !self.has_exit_target(&from_entry) {
                 return;
@@ -94,11 +93,22 @@ impl BrokerState {
         } else if self.order_book.exits().has_per_entry_exit(&id, &from_entry) {
             self.order_book.remove_exit_targets(&id, &from_entry);
         }
-        let targets = (0..self.trade_ledger.open_count())
-            .filter_map(|i| self.trade_ledger.open_at(i))
-            .filter(|trade| all || trade.id == from_entry)
-            .map(|trade| trade.key)
-            .collect::<Vec<_>>();
+        let targets: Vec<_> = if (order || per_entry)
+            && self.close_entries_rule == pine_ir::StrategyCloseEntriesRule::Fifo
+        {
+            self.trade_ledger
+                .exit_lots
+                .iter()
+                .filter(|lot| lot.id == from_entry)
+                .map(|lot| lot.key)
+                .collect()
+        } else {
+            (0..self.trade_ledger.open_count())
+                .filter_map(|i| self.trade_ledger.open_at(i))
+                .filter(|trade| all || trade.id == from_entry)
+                .map(|trade| trade.key)
+                .collect()
+        };
         // An order can add another lot under an already open ID. Arm both
         // the current lots and the as-yet unpriced fill of that order.
         let defer = all
@@ -155,35 +165,44 @@ impl BrokerState {
         let key = match target {
             CombinedExitTarget::Trade(key) | CombinedExitTarget::OrderLot(key) => key,
         };
-        let Some((from_entry, price, size, direction)) = (0..self.trade_ledger.open_count())
-            .filter_map(|i| self.trade_ledger.open_at(i))
-            .find(|trade| trade.key == key)
-            .map(|trade| {
-                (
-                    trade.id.clone(),
-                    trade.entry_price,
-                    trade.quantity,
-                    trade.direction,
-                )
-            })
-        else {
-            return;
-        };
-        let Some(trigger) = self.resolve_combined_exit(spec, price, direction) else {
-            return;
-        };
         let fifo_lot = matches!(target, CombinedExitTarget::OrderLot(_))
             && self.close_entries_rule != pine_ir::StrategyCloseEntriesRule::Any;
-        let (basis, size) = if fifo_lot {
+        // A recurring partial bracket without from_entry can resolve to a
+        // single trade. Reuse its original size and consumed exit IDs, even
+        // when no separate FIFO allocation is needed.
+        let single_partial = quantity != ExitQuantityRequest::Full
+            && matches!(self.trade_ledger.exit_lots.as_slice(), [lot] if lot.key == key);
+        let (from_entry, price, basis, size, direction) = if fifo_lot || single_partial {
             let Some(lot) = self.trade_ledger.exit_lot(key) else {
                 return;
             };
             if lot.filled_exit_ids.contains(&id) {
                 return;
             }
-            (lot.original_quantity, lot.quantity)
+            let Some(direction) = self.active_close_direction() else {
+                return;
+            };
+            (
+                lot.id.clone(),
+                lot.entry_price,
+                lot.original_quantity,
+                lot.quantity,
+                direction,
+            )
         } else {
-            (size, size)
+            let Some(trade) = self.trade_ledger.open_by_key(key) else {
+                return;
+            };
+            (
+                trade.id.clone(),
+                trade.entry_price,
+                trade.quantity,
+                trade.quantity,
+                trade.direction,
+            )
+        };
+        let Some(trigger) = self.resolve_combined_exit(spec, price, direction) else {
+            return;
         };
         let oca_group = self.placing_exit_oca_group();
         let reserved = self.reserved_quantity_excluding_oca_group(

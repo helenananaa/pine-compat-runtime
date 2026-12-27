@@ -245,7 +245,17 @@ impl BrokerState {
                 let Some(qty) = self.clamp_strategy_entry_qty(direction, qty) else {
                     return;
                 };
-                let reversal = matches!(kind, pending_entries::PendingEntryKind::Stop { price } if price.is_finite())
+                let priced = match kind {
+                    pending_entries::PendingEntryKind::Stop { price }
+                    | pending_entries::PendingEntryKind::Limit { price } => price.is_finite(),
+                    pending_entries::PendingEntryKind::StopLimit {
+                        stop_price,
+                        limit_price,
+                        ..
+                    } => stop_price.is_finite() && limit_price.is_finite(),
+                    pending_entries::PendingEntryKind::Market => false,
+                };
+                let reversal = priced
                     && qty > 0.0
                     && qty.is_finite()
                     && match direction {
@@ -255,7 +265,7 @@ impl BrokerState {
                 let cover = reversal.then(|| (id.clone(), self.position_size.abs()));
                 place_requested(self, id, qty, created_bar_index, metadata);
                 if let Some((id, size)) = cover {
-                    self.order_book.entries_mut().set_stop_cover(&id, size);
+                    self.order_book.entries_mut().set_reversal_cover(&id, size);
                 }
             }
         }
@@ -603,7 +613,9 @@ impl BrokerState {
                 }
                 let diagnostics = &mut this.diagnostics;
                 this.order_book.with_entry_allocator(|entries, allocate| {
-                    entries.place_stop_short_with_metadata(
+                    entries.place_entry_stop_with_metadata(
+                        pending_entries::PendingEntryDirection::Short,
+                        this.position_size == 0.0,
                         id,
                         qty,
                         stop,
@@ -822,7 +834,9 @@ impl BrokerState {
                 }
                 let diagnostics = &mut this.diagnostics;
                 this.order_book.with_entry_allocator(|entries, allocate| {
-                    entries.place_stop_long_with_metadata(
+                    entries.place_entry_stop_with_metadata(
+                        pending_entries::PendingEntryDirection::Long,
+                        this.position_size == 0.0,
                         id,
                         qty,
                         stop,

@@ -1,8 +1,9 @@
 use super::{
     BrokerState,
     candidates::{BrokerCandidate, BrokerCandidateEvent},
+    fill_apply::NettingOrigin,
     pending_entries::{PendingEntry, PendingEntryDirection, PendingEntryKind},
-    pending_exits::{PendingExitTrigger, PendingTrailingState},
+    pending_exits::{PendingExitQuantity, PendingExitTrigger, PendingTrailingState},
     types::{EntryFill, EntryPyramidingMode, InternalOrderKey, OcaMember, OcaPeerEffects},
 };
 use crate::runtime::strategy_path::{HistoricalPathKind, MagnifierHostGap, PathLeg};
@@ -106,7 +107,17 @@ impl BrokerState {
         let winner = self
             .collect_gap_candidates(tick.bar_index, gap, self.event_generation)
             .into_iter()
-            .filter(|candidate| candidate.eligible_at_mark(tick.mark, cutoff))
+            .filter(|candidate| {
+                // Binding a previously submitted bracket to a new lot
+                // allocates a fresh queue slot. It can still fill at this
+                // open, unlike an order placed by a fill recalculation.
+                candidate.eligible_at_mark(tick.mark, cutoff)
+                    || self.order_book.exits().iter().any(|exit| {
+                        exit.key == candidate.stable_order_key
+                            && exit.last_update_bar_index < tick.bar_index
+                            && matches!(exit.quantity, PendingExitQuantity::FullLot { .. })
+                    })
+            })
             .find(|candidate| candidate.observed_generation == self.event_generation)?;
         // A zero-offset stop already at the previous close can fill before
         // the opening market batch. A trail newly activated or ratcheted
@@ -227,7 +238,7 @@ impl BrokerState {
                 let before = self.public_fill_event_count();
                 // When both stops trigger on one observation, a winning
                 // entry must not cancel the already-triggered exit.
-                let stop = if pending.stop_cover > 0.0 {
+                let stop = if pending.is_reversal_stop() {
                     self.triggered_reversal_stop(
                         &pending,
                         None,
@@ -365,18 +376,11 @@ impl BrokerState {
             pending.target_trade_key,
             filled_qty,
         );
-        let ids = self.order_book.entries_mut().release_stop_cover(
-            prior,
-            (prior - self.position_size).abs().min(filled_qty),
-            self.quantity_rules,
-        );
-        for id in &ids {
-            self.redistribute_exit_quantity(id);
-        }
+        self.release_reversal_cover(prior, filled_qty);
         if self.position_size == 0.0 {
-            // Stop cover only identifies orders whose size changed. Other
+            // Reversal cover only identifies orders whose size changed. Other
             // working entries can also own exits across a return to flat.
-            self.order_book.retain_exits_for_pending_entries(None, &[]);
+            self.order_book.retain_exits_for_pending_entries(None, []);
         } else if self.close_entries_rule == pine_ir::StrategyCloseEntriesRule::Any
             && !self.has_open_position_for_entry(&pending.from_entry)
         {
@@ -967,7 +971,7 @@ impl BrokerState {
             };
             let filled_key = pending_entry.key;
             let filled_qty = pending_entry.quantity;
-            if self.apply_generic_market_order_netting(
+            if self.apply_order_netting_with_exit_policy(
                 pending_entry.id,
                 signed_quantity,
                 bar_index,
@@ -975,6 +979,11 @@ impl BrokerState {
                 price,
                 pending_entry.metadata,
                 apply_slippage,
+                if pending_entry.kind == PendingEntryKind::Market {
+                    NettingOrigin::MarketOrder
+                } else {
+                    NettingOrigin::PriceOrder
+                },
             ) {
                 return self.order_book.apply_oca_after_fill(filled_key, filled_qty);
             }
@@ -1011,9 +1020,9 @@ impl BrokerState {
             qty: filled_qty,
             metadata: pending_entry.metadata,
         };
-        let filled = if opposite && pending_entry.limit_placed_flat && filled_qty > 0.0 {
-            // A limit submitted while flat contains no reversal quantity.
-            // A different entry can fill first while this order is resting.
+        let filled = if opposite && pending_entry.net_submitted_quantity && filled_qty > 0.0 {
+            // No remaining cover. A different entry may have filled
+            // while this order was resting.
             self.apply_order_netting_with_exit_policy(
                 fill.id,
                 -self.position_size.signum() * filled_qty,
@@ -1022,7 +1031,7 @@ impl BrokerState {
                 price,
                 fill.metadata,
                 apply_slippage,
-                true,
+                NettingOrigin::Entry,
             )
         } else {
             match pending_entry.direction {
@@ -1041,7 +1050,8 @@ impl BrokerState {
             self.resolve_deferred_relative_exits_for_entry(&entry_id, bar_index);
             self.expand_entry_exits(
                 &entry_id,
-                (!matches!(pending_entry.kind, PendingEntryKind::Market)).then_some(price),
+                (!matches!(pending_entry.kind, PendingEntryKind::Market))
+                    .then_some((price, pending_entry.origin)),
             );
             effects
         } else {

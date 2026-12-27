@@ -27,7 +27,6 @@ impl BrokerState {
         quantity: &PendingExitQuantity,
     ) -> bool {
         !entry.is_empty()
-            && self.pyramiding_limit > 1
             && self.close_entries_rule != pine_ir::StrategyCloseEntriesRule::Any
             && trigger.fixed_legs() != (None, None)
             && matches!(

@@ -1,5 +1,8 @@
 # 止限价反手和分批加仓的原生回放
 
+后续的[成交与 HMA 对照](NATIVE_RECONCILIATION_20261227.md)复核了下文的遗留差异和
+14 份成交变更。本文保留 12 月 14 日的结果与提交版本。
+
 [Issue #62](https://github.com/helenananaa/pine-compat-runtime/issues/62) 接续
 [排名与挂单验证](NATIVE_RANK_PENDING_20261214.md)。基线为 `898d4f298`，最终运行时为 `947b27084`。
 

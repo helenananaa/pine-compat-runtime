@@ -2,6 +2,8 @@
 
 # Source, fixtures, and snapshots carry byte offsets and must be identical on
 # every development host.
+Cargo.lock text eol=lf
+docs/examples/realtime/clocks.txt text eol=lf
 *.cjs text eol=lf
 *.csv text eol=lf
 *.json text eol=lf

@@ -19,12 +19,11 @@ repositories. Only wheels are uploaded; the workflow does not cache `target/`.
 Workflow artifacts expire after 14 days. Each job installs its generated wheel
 and runs `python/tests` before uploading it.
 
-The published `v0.3.1` release contains Linux and Windows wheels only. Adding
+The historical `v0.3.1` release contains Linux and Windows wheels only. Adding
 macOS to the workflow does not add assets to that existing release; macOS build
 and installed-wheel test results must pass before claiming macOS validation.
 
-The current stable release is `0.4.0`. See
-[stable acceptance](STABLE_ACCEPTANCE_20261006.md),
+For the current stable release see [0.4.1](releases/v0.4.1.md),
 [migration and limits](STABLE_MIGRATION.md), and the
 [delivery ledger](DELIVERY_ROADMAP.md).
 Earlier `.local/candidate-0.3.0-rc.1/`, streaming and delivery inventories
@@ -39,6 +38,11 @@ tags, and manual dispatches.
 - Pull requests and ordinary `main` pushes build, install, test, and retain the
   wheels as 14-day workflow artifacts.
 - A `v*` tag performs the same build and then creates a durable GitHub Release.
+- A manual dispatch also downloads each artifact on a fresh runner and installs
+  it for the embedding and strategy reference tests. On a tag, the download
+  check retrieves the matching published asset, compares it byte for byte with
+  the tested artifact and installs the published wheel. Check all four download
+  jobs before announcing the release.
 - New releases require all four wheels, `manifest.json`, and `SHA256SUMS`.
 - PEP 440 prerelease versions publish with `--prerelease --latest=false`.
   They do not change the release consumed through `/releases/latest`.
@@ -81,8 +85,8 @@ does not match the packaged version or if the four expected wheels are missing.
 5. Create and push the annotated tag at the selected release commit:
 
    ```text
-   git tag -a v0.4.0 -m "Pine Compat Runtime v0.4.0"
-   git push origin v0.4.0
+   git tag -a v0.4.1 -m "Pine Compat Runtime v0.4.1"
+   git push origin v0.4.1
    ```
 
 6. Confirm the tag workflow succeeds and the GitHub Release contains exactly

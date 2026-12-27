@@ -1,6 +1,16 @@
 # Independent runtime delivery
 
-Updated 2026-10-09. Current release: **0.3.2 for the named scope**.
+The current release is **0.4.1**. It corrects strategy fills, sizing and HMA
+warm-up. Start with [upgrade guidance](releases/v0.4.1.md),
+[qualification results](qualifications/v0.4.1.md),
+[native comparisons](NATIVE_RECONCILIATION_20261227.md) and
+[supported hosts](DELIVERY_SURFACES.md).
+
+## Earlier releases
+
+[0.4.0](releases/v0.4.0.md) introduced ordered chart inputs, fixed-history
+extensions and compact external appends. [0.3.3](releases/v0.3.3.md)
+records its own resource and wheel qualification.
 
 Version 0.3.2 adds native macOS arm64 and x86-64 Python wheels to the existing
 Windows/Linux release matrix. Runtime semantics and schemas are unchanged from

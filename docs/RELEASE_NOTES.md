@@ -1,5 +1,18 @@
 # Release Notes
 
+## 0.4.1
+
+Historical price fills, reversal sizing, repeated entry IDs, partial exits,
+guarded v4 history and HMA smoothing have new regression coverage. Read the
+[upgrade notes](releases/v0.4.1.md) before comparing saved strategy reports.
+
+## Previous releases
+
+- [0.4.0](releases/v0.4.0.md) added ordered chart input and host interfaces.
+- [0.3.3](releases/v0.3.3.md) qualified the fixed resource workload.
+- [0.3.2](releases/v0.3.2.md) added native macOS wheels.
+- [0.3.1](releases/v0.3.1.md) introduced fixed histories and external feedback.
+
 ## 0.3.0 - stable scoped release
 
 - Integrates incremental/realtime sessions, replica and public-result APIs.

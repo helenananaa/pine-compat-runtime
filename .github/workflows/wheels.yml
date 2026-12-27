@@ -168,3 +168,48 @@ jobs:
             flags+=(--generate-notes)
           fi
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Pine Compat Runtime $GITHUB_REF_NAME" "${flags[@]}"
+
+  check-download:
+    name: check download (${{ matrix.label }})
+    needs: [build, release]
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (needs.release.result == 'success' ||
+       (github.event_name == 'workflow_dispatch' && needs.release.result == 'skipped'))
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: linux-x86_64, os: ubuntu-latest }
+          - { label: windows-x86_64, os: windows-latest }
+          - { label: macos-arm64, os: macos-15 }
+          - { label: macos-x86_64, os: macos-15-intel }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel-${{ matrix.label }}
+          path: dist
+      - name: Verify the published wheel against the tested artifact
+        if: needs.release.result == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -- dist/*.whl
+          test "$#" -eq 1
+          wheel="${1##*/}"
+          gh release download "$GITHUB_REF_NAME" --pattern "$wheel" --dir published
+          cmp "$1" "published/$wheel"
+      - name: Install the download on a fresh runner and run reference cases
+        shell: bash
+        env:
+          WHEEL_DIR: ${{ needs.release.result == 'success' && 'published' || 'dist' }}
+        run: |
+          python -m pip install pytest
+          python -m pip install --no-index --no-deps "$WHEEL_DIR"/*.whl
+          python -m pytest -q python/tests/test_candidate_embedding.py python/tests/test_native_reconciliation.py

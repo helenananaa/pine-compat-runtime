@@ -4,9 +4,18 @@ use super::fill_transition::{
     calculate_same_side_addition,
 };
 use super::ledger::{OpenTrade, TradeDirection};
-use super::types::{EntryFill, EntryPyramidingMode, InternalOrderKey, StrategyOrderMetadata};
+use super::types::{
+    EntryFill, EntryPyramidingMode, InternalOrderKey, StrategyCommandOrigin, StrategyOrderMetadata,
+};
 use super::{BrokerState, StrategyOrderFillAlertEvent};
 use crate::RuntimeDiagnostic;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NettingOrigin {
+    MarketOrder,
+    PriceOrder,
+    Entry,
+}
 
 impl BrokerState {
     pub(super) fn apply_validated_same_side_open(
@@ -169,7 +178,7 @@ impl BrokerState {
             raw_price,
             metadata,
             apply_slippage,
-            false,
+            NettingOrigin::MarketOrder,
         )
     }
 
@@ -182,7 +191,7 @@ impl BrokerState {
             fill.price,
             fill.metadata,
             fill.apply_slippage,
-            true,
+            NettingOrigin::Entry,
         )
     }
 
@@ -199,7 +208,7 @@ impl BrokerState {
         raw_price: f64,
         metadata: StrategyOrderMetadata,
         apply_slippage: bool,
-        preserve_pending_entry_exits: bool,
+        origin: NettingOrigin,
     ) -> bool {
         if !signed_quantity.is_finite() || signed_quantity == 0.0 {
             self.diagnostics.push(RuntimeDiagnostic {
@@ -310,7 +319,7 @@ impl BrokerState {
 
         if transition.close_quantity > 0.0 {
             if transition.close_quantity >= snapshot.signed_size.abs() {
-                if preserve_pending_entry_exits {
+                if origin == NettingOrigin::Entry {
                     self.order_book
                         .retain_exits_for_pending_entries(Some(&id), &[]);
                 } else if transition.opened_trade.is_some() {
@@ -319,7 +328,9 @@ impl BrokerState {
                         &transition.closed_allocations,
                     );
                 } else {
-                    self.order_book.exits_mut().clear_all();
+                    // An exact offset consumes no later resting orders.
+                    // Their attached exits can still trigger on this leg.
+                    self.order_book.retain_exits_for_pending_entries(None, &[]);
                 }
             }
             let mut closed_entry_commission = 0.0;
@@ -392,11 +403,15 @@ impl BrokerState {
                 opened.direction,
                 equity_on_entry,
             );
-            if !preserve_pending_entry_exits {
-                // A strategy.order fill can activate a named exit in the
-                // same price path, just like a strategy.entry fill.
+            if origin != NettingOrigin::Entry {
+                // Resting strategy.order fills resize a full exit to the
+                // matching lots. Market orders keep the submitted reservation.
                 self.resolve_relative_exits(&id, bar_index, Some(key));
-                self.expand_entry_exits(&id, None);
+                self.expand_entry_exits(
+                    &id,
+                    (origin == NettingOrigin::PriceOrder)
+                        .then_some((fill_price, StrategyCommandOrigin::Order)),
+                );
             }
         }
 

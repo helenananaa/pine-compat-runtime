@@ -603,7 +603,9 @@ impl BrokerState {
                 }
                 let diagnostics = &mut this.diagnostics;
                 this.order_book.with_entry_allocator(|entries, allocate| {
-                    entries.place_stop_short_with_metadata(
+                    entries.place_entry_stop_with_metadata(
+                        pending_entries::PendingEntryDirection::Short,
+                        this.position_size == 0.0,
                         id,
                         qty,
                         stop,
@@ -822,7 +824,9 @@ impl BrokerState {
                 }
                 let diagnostics = &mut this.diagnostics;
                 this.order_book.with_entry_allocator(|entries, allocate| {
-                    entries.place_stop_long_with_metadata(
+                    entries.place_entry_stop_with_metadata(
+                        pending_entries::PendingEntryDirection::Long,
+                        this.position_size == 0.0,
                         id,
                         qty,
                         stop,

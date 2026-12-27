@@ -1,6 +1,7 @@
 use super::{
     BrokerState,
     candidates::{BrokerCandidate, BrokerCandidateEvent},
+    fill_apply::NettingOrigin,
     pending_entries::{PendingEntry, PendingEntryDirection, PendingEntryKind},
     pending_exits::{PendingExitTrigger, PendingTrailingState},
     types::{EntryFill, EntryPyramidingMode, InternalOrderKey, OcaMember, OcaPeerEffects},
@@ -967,7 +968,7 @@ impl BrokerState {
             };
             let filled_key = pending_entry.key;
             let filled_qty = pending_entry.quantity;
-            if self.apply_generic_market_order_netting(
+            if self.apply_order_netting_with_exit_policy(
                 pending_entry.id,
                 signed_quantity,
                 bar_index,
@@ -975,6 +976,11 @@ impl BrokerState {
                 price,
                 pending_entry.metadata,
                 apply_slippage,
+                if pending_entry.kind == PendingEntryKind::Market {
+                    NettingOrigin::MarketOrder
+                } else {
+                    NettingOrigin::PriceOrder
+                },
             ) {
                 return self.order_book.apply_oca_after_fill(filled_key, filled_qty);
             }
@@ -1011,8 +1017,8 @@ impl BrokerState {
             qty: filled_qty,
             metadata: pending_entry.metadata,
         };
-        let filled = if opposite && pending_entry.limit_placed_flat && filled_qty > 0.0 {
-            // A limit submitted while flat contains no reversal quantity.
+        let filled = if opposite && pending_entry.placed_flat && filled_qty > 0.0 {
+            // A limit or stop submitted while flat contains no reversal quantity.
             // A different entry can fill first while this order is resting.
             self.apply_order_netting_with_exit_policy(
                 fill.id,
@@ -1022,7 +1028,7 @@ impl BrokerState {
                 price,
                 fill.metadata,
                 apply_slippage,
-                true,
+                NettingOrigin::Entry,
             )
         } else {
             match pending_entry.direction {
@@ -1041,7 +1047,8 @@ impl BrokerState {
             self.resolve_deferred_relative_exits_for_entry(&entry_id, bar_index);
             self.expand_entry_exits(
                 &entry_id,
-                (!matches!(pending_entry.kind, PendingEntryKind::Market)).then_some(price),
+                (!matches!(pending_entry.kind, PendingEntryKind::Market))
+                    .then_some((price, pending_entry.origin)),
             );
             effects
         } else {

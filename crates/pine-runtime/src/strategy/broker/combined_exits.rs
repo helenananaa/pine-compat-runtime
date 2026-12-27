@@ -174,7 +174,12 @@ impl BrokerState {
         };
         let fifo_lot = matches!(target, CombinedExitTarget::OrderLot(_))
             && self.close_entries_rule != pine_ir::StrategyCloseEntriesRule::Any;
-        let (basis, size) = if fifo_lot {
+        // A recurring partial bracket without from_entry can resolve to a
+        // single trade. Reuse its original size and consumed exit IDs, even
+        // when no separate FIFO allocation is needed.
+        let single_partial = quantity != ExitQuantityRequest::Full
+            && matches!(self.trade_ledger.exit_lots.as_slice(), [lot] if lot.key == key);
+        let (basis, size) = if fifo_lot || single_partial {
             let Some(lot) = self.trade_ledger.exit_lot(key) else {
                 return;
             };

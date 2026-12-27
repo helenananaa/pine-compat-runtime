@@ -35,7 +35,7 @@ pub(super) struct PendingEntry {
     pub(super) quantity: f64,
     // Portion of a stop reversal originally intended to close the old side.
     pub(super) stop_cover: f64,
-    pub(super) limit_placed_flat: bool,
+    pub(super) placed_flat: bool,
     pub(super) same_bar_percent_of_equity: Option<f64>,
     pub(super) created_bar_index: usize,
     pub(super) metadata: StrategyOrderMetadata,
@@ -777,8 +777,10 @@ impl PendingEntryBook {
         );
     }
 
-    pub(super) fn place_stop_long_with_metadata(
+    pub(super) fn place_entry_stop_with_metadata(
         &mut self,
+        direction: PendingEntryDirection,
+        placed_flat: bool,
         id: String,
         quantity: f64,
         price: f64,
@@ -794,48 +796,17 @@ impl PendingEntryBook {
             });
             return;
         }
-        self.place_long(
+        self.place_sized(
             LongEntryPlacement {
                 id,
-                direction: PendingEntryDirection::Long,
+                direction,
                 kind: PendingEntryKind::Stop { price },
                 quantity,
                 created_bar_index,
                 metadata,
                 origin: StrategyCommandOrigin::Entry,
             },
-            diagnostics,
-            allocate,
-        );
-    }
-
-    pub(super) fn place_stop_short_with_metadata(
-        &mut self,
-        id: String,
-        quantity: f64,
-        price: f64,
-        created_bar_index: usize,
-        metadata: StrategyOrderMetadata,
-        diagnostics: &mut Vec<RuntimeDiagnostic>,
-        allocate: &mut dyn FnMut() -> InternalOrderKey,
-    ) {
-        if !price.is_finite() {
-            diagnostics.push(RuntimeDiagnostic {
-                code: "E_STRATEGY_PRICE".to_owned(),
-                message: "`strategy.entry` stop price must be finite".to_owned(),
-            });
-            return;
-        }
-        self.place_long(
-            LongEntryPlacement {
-                id,
-                direction: PendingEntryDirection::Short,
-                kind: PendingEntryKind::Stop { price },
-                quantity,
-                created_bar_index,
-                metadata,
-                origin: StrategyCommandOrigin::Entry,
-            },
+            placed_flat,
             diagnostics,
             allocate,
         );
@@ -1045,7 +1016,7 @@ impl PendingEntryBook {
     fn place_sized(
         &mut self,
         placement: LongEntryPlacement,
-        limit_placed_flat: bool,
+        placed_flat: bool,
         diagnostics: &mut Vec<RuntimeDiagnostic>,
         allocate: &mut dyn FnMut() -> InternalOrderKey,
     ) {
@@ -1081,7 +1052,7 @@ impl PendingEntryBook {
             kind: placement.kind,
             quantity: placement.quantity,
             stop_cover: 0.0,
-            limit_placed_flat,
+            placed_flat,
             same_bar_percent_of_equity: None,
             created_bar_index: placement.created_bar_index,
             metadata: placement.metadata,

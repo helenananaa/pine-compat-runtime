@@ -2,7 +2,7 @@ use super::{
     BrokerState, StrategyExitMetadata,
     ledger::TradeDirection,
     pending_exits::{ExitQuantityRequest, PendingExit, PendingExitQuantity, PendingExitTrigger},
-    types::InternalOrderKey,
+    types::{InternalOrderKey, StrategyCommandOrigin},
 };
 use crate::RuntimeDiagnostic;
 
@@ -192,6 +192,9 @@ impl BrokerState {
             return;
         };
         let by_lot = open_entry_position_size > 0.
+            && (self.pyramiding_limit > 1
+                || self.trade_ledger.open_count() > 1
+                || self.has_pending_generic_order(&from_entry))
             && self.use_full_lot_exits(&id, &from_entry, &trigger, &quantity)
             && self.needs_independent_exits(&id, &from_entry);
         if !by_lot
@@ -341,7 +344,11 @@ impl BrokerState {
 
     // Rebind existing exit calls after a new entry fills, keeping trigger
     // priority and excluding older lots that already used this exit ID.
-    pub(super) fn expand_entry_exits(&mut self, entry: &str, entry_price: Option<f64>) {
+    pub(super) fn expand_entry_exits(
+        &mut self,
+        entry: &str,
+        price_fill: Option<(f64, StrategyCommandOrigin)>,
+    ) {
         let mut all_remaining = self.position_size.abs();
         if !all_remaining.is_finite() || all_remaining == 0.0 {
             return;
@@ -354,7 +361,11 @@ impl BrokerState {
         {
             return;
         }
-        if let Some(price) = entry_price {
+        // strategy.order ignores the entry limit. Give even its first fill
+        // a queue slot so an unchanged exit keeps priority over later lots.
+        if let Some((price, origin)) = price_fill
+            && (self.pyramiding_limit > 1 || origin == StrategyCommandOrigin::Order)
+        {
             self.attach_full_lot_exit(entry, price);
         }
         let mut named_remaining = self.exit_target_quantity(entry);
@@ -383,9 +394,7 @@ impl BrokerState {
                 }
                 // A resting price order can be resized under the same ID.
                 // Market entries keep the quantities reserved at submission.
-                PendingExitQuantity::Full
-                    if exit.from_entry.is_empty() || entry_price.is_some() =>
-                {
+                PendingExitQuantity::Full if exit.from_entry.is_empty() || price_fill.is_some() => {
                     exit.reserved_quantity = *remaining
                 }
                 _ => {}

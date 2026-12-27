@@ -270,6 +270,28 @@ impl BrokerState {
             candidates.push(candidate);
         }
         candidates.sort_by(|left, right| cmp_candidates(left, right, Some(leg)));
+        // At one intrabar crossing from flat, a stop opens the trade and
+        // the opposing limit nets it. Leave other events in their slots.
+        if self.position_size == 0.0 && candidates.len() > 1 && verify == 0.0 {
+            let rising = leg.to.price > leg.from.price;
+            for tied in candidates.chunk_by_mut(|a, b| a.crossing_price == b.crossing_price) {
+                if tied.len() < 2 {
+                    continue;
+                }
+                sort_candidate_slots(tied, |candidate| {
+                    if candidate.event_kind != BrokerCandidateEvent::EntryOrOrderFill {
+                        return None;
+                    }
+                    let pending = self.order_book.entries().find_by_id(&candidate.public_id)?;
+                    let buy = pending.direction == PendingEntryDirection::Long;
+                    match pending.kind {
+                        PendingEntryKind::Stop { .. } if buy == rising => Some(0.0),
+                        PendingEntryKind::Limit { .. } if buy != rising => Some(1.0),
+                        _ => None,
+                    }
+                });
+            }
+        }
         candidates
     }
 

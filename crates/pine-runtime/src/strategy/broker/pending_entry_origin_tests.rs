@@ -121,7 +121,7 @@ fn pending_entry_equality_includes_origin_and_key() {
         kind: PendingEntryKind::Market,
         quantity: 1.0,
         stop_cover: 0.0,
-        limit_placed_flat: false,
+        placed_flat: false,
         same_bar_percent_of_equity: None,
         created_bar_index: 0,
         metadata: StrategyOrderMetadata::default(),

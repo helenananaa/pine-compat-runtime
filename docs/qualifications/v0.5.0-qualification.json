@@ -1,0 +1,701 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "sourceCommit": "9dd3a8bd1576bd31893349b73a2f6e83cd87bb7e",
+  "sourceIdentitySha256": "e728c2cf7ae7ed6b3e8e4f2b0810fc9514e27df95b94f74ccbe40409f8e1e2da",
+  "compatibility": {
+    "planSha256": "55b883af31a68e4382db7562c513461188378d9ff62e963b73a9c280d80a5550",
+    "inputs": 75,
+    "wholeOutputTolerance": {
+      "absolute": 1e-09,
+      "relative": 1e-12
+    },
+    "outputsCompared": 180,
+    "crossPlatformAuditSha256": "0319ac122cea4d7b08d970ce9e99242c918929fb738b3b7fab5d7de42a1df63f",
+    "cases": {
+      "hull-thma89-all": {
+        "bars": 21338,
+        "sourceSha256": "235a18e8a69aa6479d446bebc8c023eb0ce1b4a6e293e706cec079293354037d"
+      },
+      "hull-thma89-hl2-all": {
+        "bars": 21338,
+        "sourceSha256": "235a18e8a69aa6479d446bebc8c023eb0ce1b4a6e293e706cec079293354037d"
+      },
+      "hull-thma89-hlc3-all": {
+        "bars": 21338,
+        "sourceSha256": "235a18e8a69aa6479d446bebc8c023eb0ce1b4a6e293e706cec079293354037d"
+      },
+      "ut-default": {
+        "bars": 21338,
+        "sourceSha256": "f38916e28d6550bd91ce2b26cfd0abe5052e3a1bb517ca16f814f76e908b4523"
+      },
+      "ut-sensitivity2": {
+        "bars": 21338,
+        "sourceSha256": "f38916e28d6550bd91ce2b26cfd0abe5052e3a1bb517ca16f814f76e908b4523"
+      },
+      "ut-atr14": {
+        "bars": 21338,
+        "sourceSha256": "f38916e28d6550bd91ce2b26cfd0abe5052e3a1bb517ca16f814f76e908b4523"
+      },
+      "ut-heikin-ashi": {
+        "bars": 21338,
+        "sourceSha256": "f38916e28d6550bd91ce2b26cfd0abe5052e3a1bb517ca16f814f76e908b4523"
+      },
+      "ssl-vama": {
+        "bars": 21344,
+        "sourceSha256": "1b90bead338682dcc17b8c1063637e7b8354c91b35d9d2a741ae41b5274c658c"
+      },
+      "ssl-kijun": {
+        "bars": 615,
+        "sourceSha256": "1b90bead338682dcc17b8c1063637e7b8354c91b35d9d2a741ae41b5274c658c"
+      },
+      "fee-percent": {
+        "bars": 8,
+        "sourceSha256": "e522933e4bb79bd7e1b1bc646e6bb3e6696135d1d8fa4b85f7140ad674beea6b"
+      },
+      "fee-contract": {
+        "bars": 8,
+        "sourceSha256": "a7b33ca7baf81c620669deb45e1fc6cb6c4c97a24b4020d8ef9575b04a1961c2"
+      },
+      "rsi-default": {
+        "bars": 109,
+        "sourceSha256": "85c6f9f6a7284ce8c943d15dccb3a7018ee936f55487c39e773144e9b02f2589"
+      },
+      "rsi-alternate": {
+        "bars": 109,
+        "sourceSha256": "85c6f9f6a7284ce8c943d15dccb3a7018ee936f55487c39e773144e9b02f2589"
+      },
+      "pivot-original": {
+        "bars": 109,
+        "sourceSha256": "4a1355ba774eafbf3548e27118e84814e8128ada216a762207f5751757567dc1"
+      },
+      "pivot-observed": {
+        "bars": 109,
+        "sourceSha256": "f9420c499f5f081e724b6443411df579adfb01c9753b564623fd86a91925e300"
+      }
+    },
+    "systems": {
+      "Windows": {
+        "rustTestsPassed": 8202,
+        "toolTestsRun": 198,
+        "toolTestsSkipped": 2,
+        "installedPythonTestsPassed": 2094,
+        "cliModes": [
+          "run",
+          "run-incremental",
+          "run-realtime-history"
+        ],
+        "otherSurfaces": [
+          "directRust",
+          "installedPython",
+          "actualNodeWasm"
+        ],
+        "localReportSha256": "0a5f69b20d6f34db09ec1c3cda95ea8e0e4af43d5d6c794b305fea921ed00119",
+        "manualWheelCases": 15,
+        "manualWheelReportSha256": "d6e51062d8e605ed050f67031c815aeae0e93ae21152f8aa01949e37c444256c",
+        "nativeChecks": {
+          "hullClosed": 1740,
+          "utClosed": 7819,
+          "feesModesAndCases": 6,
+          "ssl-vama": {
+            "closed": 3890,
+            "openAtBoundary": 5
+          },
+          "ssl-kijun": {
+            "closed": 60,
+            "openAtBoundary": 5
+          },
+          "rsiDefaultValues": 218,
+          "rsiAlternateValues": 852,
+          "pivotValues": 3161,
+          "maxHullDisplayedPnlDifference": 0.00669
+        }
+      },
+      "Linux": {
+        "rustTestsPassed": 8202,
+        "toolTestsRun": 198,
+        "toolTestsSkipped": 1,
+        "installedPythonTestsPassed": 2094,
+        "cliModes": [
+          "run",
+          "run-incremental",
+          "run-realtime-history"
+        ],
+        "otherSurfaces": [
+          "directRust",
+          "installedPython",
+          "actualNodeWasm"
+        ],
+        "localReportSha256": "a71a9753f623c062b304b9d41f5ed40bfb2b2baf9b55a6cb8ee1ee88fbd528d4",
+        "manualWheelCases": 15,
+        "manualWheelReportSha256": "602377c6bf259d0489383d5445992ef55a0beac08f903008386fecd06e9ff2a1",
+        "nativeChecks": {
+          "hullClosed": 1740,
+          "utClosed": 7819,
+          "feesModesAndCases": 6,
+          "ssl-vama": {
+            "closed": 3890,
+            "openAtBoundary": 5
+          },
+          "ssl-kijun": {
+            "closed": 60,
+            "openAtBoundary": 5
+          },
+          "rsiDefaultValues": 218,
+          "rsiAlternateValues": 852,
+          "pivotValues": 3161,
+          "maxHullDisplayedPnlDifference": 0.00669
+        }
+      }
+    }
+  },
+  "producer": {
+    "workflowRun": 52079641876,
+    "sourceCommit": "9dd3a8bd1576bd31893349b73a2f6e83cd87bb7e",
+    "workflowUrl": "https://github.com/helenananaa/pine-compat-runtime/actions/runs/52079641876",
+    "event": "workflow_dispatch",
+    "conclusion": "success",
+    "installedTestsPerPlatform": 2094,
+    "additionalDownloadTestsPerPlatform": 18,
+    "downloadExamplesPerPlatform": 2,
+    "highestReferencedGlibcSymbol": "2.14",
+    "candidateWheels": {
+      "macos-x86_64": {
+        "filename": "pine_compat_runtime-0.5.0-cp310-abi3-macosx_10_12_x86_64.whl",
+        "sha256": "c7327dc4cc1e5b09e3848d08a1dc83bc2e8881590fba3242bcaaceffa6d99b3e",
+        "size": 4696698,
+        "archiveSha256": "36876ab479e8549939c083d4e00cdaf267cf095ef2b765687fddee9c289bac8d",
+        "artifactId": 17963624687,
+        "binarySha256": "8c8026c8ba095370c54bc656bf2bb1ddeeb3f9c47a92ea11a0c873feaf1da77d"
+      },
+      "macos-arm64": {
+        "filename": "pine_compat_runtime-0.5.0-cp310-abi3-macosx_11_0_arm64.whl",
+        "sha256": "64bd9eb684f34e45bf1aa9353e3e9ab32b33d57fa50f4feeea344a549b566aa5",
+        "size": 4426112,
+        "archiveSha256": "941ec9e46eeb7150d4b87fef8ef57ef7077a337a95672e96ad32019b3543775f",
+        "artifactId": 17964082308,
+        "binarySha256": "ff659bc0b8272740bbda97d43993c48d20254ee1d637beaac3ebee3dee1319b9"
+      },
+      "linux-x86_64": {
+        "filename": "pine_compat_runtime-0.5.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+        "sha256": "0252b6f21f14043def551af601309fbd679f6a5d1ee06ce326b47012a47b930f",
+        "size": 4779963,
+        "archiveSha256": "adda4cf6c38b61b73a599973f9d17019640d55657ecc6e972923b6c5aadba792",
+        "artifactId": 17964281630,
+        "binarySha256": "21309c76434d6b0a8e938e0f1e3a9a87eeb2e0dfa9886b51070280d98b068c48"
+      },
+      "windows-x86_64": {
+        "filename": "pine_compat_runtime-0.5.0-cp310-abi3-win_amd64.whl",
+        "sha256": "e5d6fc0a10a745d8a527b93983f75be1164094c7f935b3608d31adea12df8ec4",
+        "size": 4678765,
+        "archiveSha256": "132c06b2cf67fbf30827a36b03d7c78b0e32e37bb25060ebfc4200d32872d340",
+        "artifactId": 17964680310,
+        "binarySha256": "39c4fa1b1b29c36473a096a369ae3db35765df507a9cd13e72d785f1e554ae6f"
+      }
+    }
+  },
+  "environment": {
+    "cpu": "Intel Core Ultra 9 275HX",
+    "logicalProcessors": 24,
+    "rustc": "1.95.0",
+    "Windows": {
+      "platform": "Windows 11 x86-64",
+      "visibleRamGiB": 95,
+      "python": "3.12.16",
+      "node": "24.22.3",
+      "maturin": "1.17.1"
+    },
+    "Linux": {
+      "platform": "WSL Ubuntu 22.04.5 LTS x86_64",
+      "visibleRamGiB": 47,
+      "python": "3.10.12",
+      "node": "24.22.1",
+      "maturin": "1.13.3"
+    }
+  },
+  "realtime": {
+    "combinationControl": {
+      "scriptSha256": "79201cfd16c25d9acbd491445fc2d03a88abcfcad97e7498e0285b6e22c53061",
+      "nodeRunnerSha256": "1a3b021086ea3306e393b77a72058c2f351443b78d219ba1757c0f691748d5db",
+      "cases": 64,
+      "acceptedUpdatesPerSessionSuite": 3136,
+      "failedAttemptsPerSessionSuite": 832,
+      "cliFinalStatesPerPlatform": 64,
+      "logHashes": {
+        "win": "0f6a128f66e43c13ded7cb0261795503246a87d3061a75098fa0d40a63d1f93b",
+        "lin": "97799818a609d961ce6897b3d92cf71a3b196071f85934b90cf55f6290bbb31d"
+      }
+    },
+    "comparedFields": 4505,
+    "sourceObservations": 233,
+    "cases": 12,
+    "observationsTableSha256": "0a6b7f335b5cfbf4eaa4f6d72d7587cd7f55ef3a4d3847f9b6731a06390811d9",
+    "mismatches": 0,
+    "localReceipts": {
+      "Windows/downloadPython": "5cb7da40c8f359315cda7bce0532271111291a793ef7931108d3dfd2ba8c98e9",
+      "Windows/nodeWasm": "5cb7da40c8f359315cda7bce0532271111291a793ef7931108d3dfd2ba8c98e9",
+      "Linux/downloadPython": "803bf6f359c411ff1c33ac2c47e0a967a8858c3f66ddc8be92da357fdc61f99f",
+      "Linux/nodeWasm": "803bf6f359c411ff1c33ac2c47e0a967a8858c3f66ddc8be92da357fdc61f99f"
+    },
+    "retainedStrategyCases": 99,
+    "ordersTableSha256": "041f34b9449074ce19386eb1f38391ca293d71440496c4e24be0e7c0432c861c"
+  },
+  "freshTrials": 216,
+  "retainedTrials": 0,
+  "crossSurfaceMismatchGroups": 0,
+  "sessionZeroIsolationChecks": 108,
+  "completeSpoolFiles": 1620,
+  "budgetAndExecutionFailures": [],
+  "unverified": [],
+  "resourcePlatforms": [
+    "Windows",
+    "Linux"
+  ],
+  "resourceSurfaces": [
+    "rust",
+    "python",
+    "wasm"
+  ],
+  "macOSBoundary": "Installed-wheel compatibility tested in CI. No macOS resource measurement.",
+  "frozenPlanSha256": "d358cb81bad355996f09aa460fb6c76f075a8cabd7a53a78520d34a87752c472",
+  "frozenBudgetSha256": "ddd393487903a5b96b8edb30d6e998c992bb3e4f34c171832deead3b482da780",
+  "fullAuditSha256": "caa676d2055189987ae7e2b1bc332414737ca60ad2751b854735cd4d914c4133",
+  "trialTableSha256": "5d52ade4e490d3aab34426cceff8cd1ff257b277f4e6d014622756dd49c9e178",
+  "workloads": {
+    "scripts": [
+      "pivot-original",
+      "rsi-alternate",
+      "rsi-default"
+    ],
+    "historyBars": [
+      1024,
+      16384,
+      100000
+    ],
+    "tailBars": [
+      128,
+      128,
+      10000
+    ],
+    "independentSessionCounts": [
+      1,
+      4
+    ],
+    "repetitions": 2,
+    "scheduling": "Independent sessions interleaved in one process"
+  },
+  "surfaces": {
+    "Linux/python": {
+      "freshTrials": 36,
+      "receiptSha256": "2c3f78dd939a2b911a56716193f6c6f3c33ca377b0879a8c95ca0e857c94003d",
+      "workerArtifacts": {
+        "wasm/pine_wasm.js": "a46fef48e20a3eddbd16adbb27749d08dd5884bf6857f3aaba3c9d5a4cf7cfeb",
+        "wasm/pine_wasm_bg.wasm": "1d80ab2180d807cde5bad548c67b0658e770333120e88795fe6a6cf2a30f543d",
+        "wheels/pine_compat_runtime-0.5.0-cp310-abi3-manylinux_2_35_x86_64.whl": "649c9bc9ed5ead5d1bec0cddfc9e34ed1c3d6a5d70644730b25cfde93f416456",
+        "resource-probe": "28541259a03f340d63b8b56110d1ce0528240ad0e73ac5138e60794a1a166485"
+      },
+      "maxProcessPeakBytesBySessions": {
+        "1": 478371840,
+        "4": 1336426496
+      },
+      "maxMedianGrowthRatio": 1.423813,
+      "maxSnapshotPlusSerializationMs": 3524.279835,
+      "metrics": {
+        "compile": {
+          "samples": 36,
+          "maxTrialP95Ms": 33.290866,
+          "maxObservedMs": 33.290866
+        },
+        "confirmation": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.164488,
+          "maxObservedMs": 5.471626
+        },
+        "forming": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.126818,
+          "maxObservedMs": 4.759761
+        },
+        "replacement": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.144073,
+          "maxObservedMs": 3.315369
+        },
+        "replica": {
+          "samples": 1025660,
+          "maxTrialP95Ms": 0.038665,
+          "maxObservedMs": 107.855203
+        },
+        "request": {
+          "samples": 205180,
+          "maxTrialP95Ms": 0.086141,
+          "maxObservedMs": 3.512029
+        },
+        "seed": {
+          "samples": 90,
+          "maxTrialP95Ms": 4184.928695,
+          "maxObservedMs": 4184.928695
+        },
+        "serialization": {
+          "samples": 90,
+          "maxTrialP95Ms": 3368.024321,
+          "maxObservedMs": 3368.024321
+        },
+        "snapshot": {
+          "samples": 90,
+          "maxTrialP95Ms": 156.255514,
+          "maxObservedMs": 156.255514
+        }
+      }
+    },
+    "Linux/rust": {
+      "freshTrials": 36,
+      "receiptSha256": "f4505c74704ace253f1fc6c12ef0e8726fc93d1d4b4ac26e9f3eb270e52bd9c8",
+      "workerArtifacts": {
+        "wasm/pine_wasm.js": "a46fef48e20a3eddbd16adbb27749d08dd5884bf6857f3aaba3c9d5a4cf7cfeb",
+        "wasm/pine_wasm_bg.wasm": "1d80ab2180d807cde5bad548c67b0658e770333120e88795fe6a6cf2a30f543d",
+        "wheels/pine_compat_runtime-0.5.0-cp310-abi3-manylinux_2_35_x86_64.whl": "649c9bc9ed5ead5d1bec0cddfc9e34ed1c3d6a5d70644730b25cfde93f416456",
+        "resource-probe": "28541259a03f340d63b8b56110d1ce0528240ad0e73ac5138e60794a1a166485"
+      },
+      "maxProcessPeakBytesBySessions": {
+        "1": 430841856,
+        "4": 1297244160
+      },
+      "maxMedianGrowthRatio": 2.023537,
+      "maxSnapshotPlusSerializationMs": 386.285628,
+      "metrics": {
+        "append": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.094447,
+          "maxObservedMs": 3.605858
+        },
+        "compile": {
+          "samples": 36,
+          "maxTrialP95Ms": 32.412918,
+          "maxObservedMs": 32.412918
+        },
+        "confirmation": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.176323,
+          "maxObservedMs": 5.269969
+        },
+        "forming": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.162458,
+          "maxObservedMs": 8.11942
+        },
+        "replacement": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.134286,
+          "maxObservedMs": 9.209926
+        },
+        "replica": {
+          "samples": 1025660,
+          "maxTrialP95Ms": 0.013901,
+          "maxObservedMs": 76.016159
+        },
+        "request": {
+          "samples": 205180,
+          "maxTrialP95Ms": 0.096379,
+          "maxObservedMs": 10.877086
+        },
+        "sameContextAppend": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.108236,
+          "maxObservedMs": 4.728735
+        },
+        "seed": {
+          "samples": 90,
+          "maxTrialP95Ms": 5348.214161,
+          "maxObservedMs": 5348.214161
+        },
+        "serialization": {
+          "samples": 90,
+          "maxTrialP95Ms": 332.914072,
+          "maxObservedMs": 332.914072
+        },
+        "snapshot": {
+          "samples": 90,
+          "maxTrialP95Ms": 62.031317,
+          "maxObservedMs": 62.031317
+        }
+      }
+    },
+    "Linux/wasm": {
+      "freshTrials": 36,
+      "receiptSha256": "b55329949b890a3fc8349741ea55eb2839ab67e4903df35d8ece0375d8a7354d",
+      "workerArtifacts": {
+        "wasm/pine_wasm.js": "a46fef48e20a3eddbd16adbb27749d08dd5884bf6857f3aaba3c9d5a4cf7cfeb",
+        "wasm/pine_wasm_bg.wasm": "1d80ab2180d807cde5bad548c67b0658e770333120e88795fe6a6cf2a30f543d",
+        "wheels/pine_compat_runtime-0.5.0-cp310-abi3-manylinux_2_35_x86_64.whl": "649c9bc9ed5ead5d1bec0cddfc9e34ed1c3d6a5d70644730b25cfde93f416456",
+        "resource-probe": "28541259a03f340d63b8b56110d1ce0528240ad0e73ac5138e60794a1a166485"
+      },
+      "maxProcessPeakBytesBySessions": {
+        "1": 483852288,
+        "4": 1223569408
+      },
+      "maxMedianGrowthRatio": 1.241258,
+      "maxSnapshotPlusSerializationMs": 914.790819,
+      "metrics": {
+        "compile": {
+          "samples": 36,
+          "maxTrialP95Ms": 56.671002,
+          "maxObservedMs": 56.671002
+        },
+        "confirmation": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.289264,
+          "maxObservedMs": 16.912581
+        },
+        "forming": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.207145,
+          "maxObservedMs": 10.502702
+        },
+        "replacement": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.259925,
+          "maxObservedMs": 10.335167
+        },
+        "replica": {
+          "samples": 1025660,
+          "maxTrialP95Ms": 0.090672,
+          "maxObservedMs": 99.57826
+        },
+        "request": {
+          "samples": 205180,
+          "maxTrialP95Ms": 0.115512,
+          "maxObservedMs": 4.195442
+        },
+        "seed": {
+          "samples": 90,
+          "maxTrialP95Ms": 7251.396908,
+          "maxObservedMs": 7251.396908
+        },
+        "serialization": {
+          "samples": 90,
+          "maxTrialP95Ms": 630.320482,
+          "maxObservedMs": 630.320482
+        },
+        "snapshot": {
+          "samples": 90,
+          "maxTrialP95Ms": 308.411329,
+          "maxObservedMs": 308.411329
+        }
+      }
+    },
+    "Windows/python": {
+      "freshTrials": 36,
+      "receiptSha256": "04656f83b68c1557b195bf2c63870845f4bf30ed233f624e0b7cebc218c79375",
+      "workerArtifacts": {
+        "wasm/pine_wasm.js": "a46fef48e20a3eddbd16adbb27749d08dd5884bf6857f3aaba3c9d5a4cf7cfeb",
+        "wasm/pine_wasm_bg.wasm": "e7f9b53dbc937adae1dd1c29e893cc04df1d84105cca33019671fa282445e4ca",
+        "wheels/pine_compat_runtime-0.5.0-cp310-abi3-win_amd64.whl": "57bf62f8cc71582e3e598feca1d8f536c98f96a14153805448945d57526e3b2a",
+        "resource-probe.exe": "afd1acb389599b7ad99ebfcd7c926a3dce350cdd743ceddc4891e722e3753768"
+      },
+      "maxProcessPeakBytesBySessions": {
+        "1": 429912064,
+        "4": 1146466304
+      },
+      "maxMedianGrowthRatio": 1.801924,
+      "maxSnapshotPlusSerializationMs": 2204.6093,
+      "metrics": {
+        "compile": {
+          "samples": 36,
+          "maxTrialP95Ms": 9.4155,
+          "maxObservedMs": 9.4155
+        },
+        "confirmation": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.2404,
+          "maxObservedMs": 5.5383
+        },
+        "forming": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.2162,
+          "maxObservedMs": 7.5941
+        },
+        "replacement": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.2264,
+          "maxObservedMs": 5.3206
+        },
+        "replica": {
+          "samples": 1025660,
+          "maxTrialP95Ms": 0.0638,
+          "maxObservedMs": 52.9686
+        },
+        "request": {
+          "samples": 205180,
+          "maxTrialP95Ms": 0.1835,
+          "maxObservedMs": 3.9542
+        },
+        "seed": {
+          "samples": 90,
+          "maxTrialP95Ms": 6415.4193,
+          "maxObservedMs": 6415.4193
+        },
+        "serialization": {
+          "samples": 90,
+          "maxTrialP95Ms": 1898.3393,
+          "maxObservedMs": 1898.3393
+        },
+        "snapshot": {
+          "samples": 90,
+          "maxTrialP95Ms": 306.27,
+          "maxObservedMs": 306.27
+        }
+      }
+    },
+    "Windows/rust": {
+      "freshTrials": 36,
+      "receiptSha256": "a138d21b27b3e4a44818887d5962c65945199b62e30ec8a41e95028794c4cfc8",
+      "workerArtifacts": {
+        "wasm/pine_wasm.js": "a46fef48e20a3eddbd16adbb27749d08dd5884bf6857f3aaba3c9d5a4cf7cfeb",
+        "wasm/pine_wasm_bg.wasm": "e7f9b53dbc937adae1dd1c29e893cc04df1d84105cca33019671fa282445e4ca",
+        "wheels/pine_compat_runtime-0.5.0-cp310-abi3-win_amd64.whl": "57bf62f8cc71582e3e598feca1d8f536c98f96a14153805448945d57526e3b2a",
+        "resource-probe.exe": "afd1acb389599b7ad99ebfcd7c926a3dce350cdd743ceddc4891e722e3753768"
+      },
+      "maxProcessPeakBytesBySessions": {
+        "1": 414629888,
+        "4": 1074233344
+      },
+      "maxMedianGrowthRatio": 1.888799,
+      "maxSnapshotPlusSerializationMs": 238.2127,
+      "metrics": {
+        "append": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.1152,
+          "maxObservedMs": 4.2577
+        },
+        "compile": {
+          "samples": 36,
+          "maxTrialP95Ms": 10.209,
+          "maxObservedMs": 10.209
+        },
+        "confirmation": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.2022,
+          "maxObservedMs": 2.7399
+        },
+        "forming": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.155,
+          "maxObservedMs": 2.8397
+        },
+        "replacement": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.1864,
+          "maxObservedMs": 2.6885
+        },
+        "replica": {
+          "samples": 1025660,
+          "maxTrialP95Ms": 0.0224,
+          "maxObservedMs": 43.2278
+        },
+        "request": {
+          "samples": 205180,
+          "maxTrialP95Ms": 0.1455,
+          "maxObservedMs": 2.7234
+        },
+        "sameContextAppend": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.171,
+          "maxObservedMs": 8.7895
+        },
+        "seed": {
+          "samples": 90,
+          "maxTrialP95Ms": 6072.483,
+          "maxObservedMs": 6072.483
+        },
+        "serialization": {
+          "samples": 90,
+          "maxTrialP95Ms": 152.3984,
+          "maxObservedMs": 152.3984
+        },
+        "snapshot": {
+          "samples": 90,
+          "maxTrialP95Ms": 87.1415,
+          "maxObservedMs": 87.1415
+        }
+      }
+    },
+    "Windows/wasm": {
+      "freshTrials": 36,
+      "receiptSha256": "aae386daa0362b736c6f30607cd17ae3c1879b1b1679e5ed3d7e3b62a3d889a2",
+      "workerArtifacts": {
+        "wasm/pine_wasm.js": "a46fef48e20a3eddbd16adbb27749d08dd5884bf6857f3aaba3c9d5a4cf7cfeb",
+        "wasm/pine_wasm_bg.wasm": "e7f9b53dbc937adae1dd1c29e893cc04df1d84105cca33019671fa282445e4ca",
+        "wheels/pine_compat_runtime-0.5.0-cp310-abi3-win_amd64.whl": "57bf62f8cc71582e3e598feca1d8f536c98f96a14153805448945d57526e3b2a",
+        "resource-probe.exe": "afd1acb389599b7ad99ebfcd7c926a3dce350cdd743ceddc4891e722e3753768"
+      },
+      "maxProcessPeakBytesBySessions": {
+        "1": 447700992,
+        "4": 1162502144
+      },
+      "maxMedianGrowthRatio": 1.206369,
+      "maxSnapshotPlusSerializationMs": 333.2909,
+      "metrics": {
+        "compile": {
+          "samples": 36,
+          "maxTrialP95Ms": 57.0464,
+          "maxObservedMs": 57.0464
+        },
+        "confirmation": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.283,
+          "maxObservedMs": 14.4442
+        },
+        "forming": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.2406,
+          "maxObservedMs": 7.8179
+        },
+        "replacement": {
+          "samples": 307680,
+          "maxTrialP95Ms": 0.3064,
+          "maxObservedMs": 6.6533
+        },
+        "replica": {
+          "samples": 1025660,
+          "maxTrialP95Ms": 0.1264,
+          "maxObservedMs": 176.8184
+        },
+        "request": {
+          "samples": 205180,
+          "maxTrialP95Ms": 0.0884,
+          "maxObservedMs": 4.9516
+        },
+        "seed": {
+          "samples": 90,
+          "maxTrialP95Ms": 9360.8611,
+          "maxObservedMs": 9360.8611
+        },
+        "serialization": {
+          "samples": 90,
+          "maxTrialP95Ms": 26.9176,
+          "maxObservedMs": 26.9176
+        },
+        "snapshot": {
+          "samples": 90,
+          "maxTrialP95Ms": 310.6448,
+          "maxObservedMs": 310.6448
+        }
+      }
+    }
+  },
+  "budgets": {
+    "compileMaxSeconds": 15,
+    "historicalSeedMaxSecondsPerSession": 120,
+    "appendP95Ms": 5,
+    "formingP95Ms": 5,
+    "replacementP95Ms": 5,
+    "confirmationP95Ms": 5,
+    "requestUpdateP95Ms": 5,
+    "replicaApplyP95Ms": 1,
+    "fullSnapshotAndSerializationMaxSecondsPerSession": 10,
+    "peakRssBytesPerSingleSessionProcess": 536870912,
+    "peakRssBytesPerFourSessionProcess": 2147483648,
+    "maxP50TailGrowthRatio1024To100000": 4
+  }
+}

@@ -1,0 +1,18 @@
+//@version=6
+strategy("Joining a live bar")
+varip int passes = 0
+
+if barstate.islastconfirmedhistory
+    strategy.entry("A", strategy.long, qty=1)
+
+if barstate.isrealtime
+    passes += 1
+    if passes == 1
+        strategy.close("A", immediately=true)
+    if passes == 2 and strategy.position_size == 0
+        strategy.entry("B", strategy.long, qty=2)
+
+plot(passes, "Pass")
+plot(strategy.position_size, "Position seen by Pine")
+plot(strategy.closedtrades, "Closed trades seen by Pine")
+plot(timenow, "Execution time")

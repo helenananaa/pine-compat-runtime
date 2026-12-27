@@ -1,6 +1,78 @@
 use super::*;
 
 #[test]
+fn inferred_path_cannot_reuse_the_open_for_a_new_market_close() {
+    for recalculate in [false, true] {
+        for immediate in [false, true] {
+            let source = pine_syntax::SourceFile::new(
+                "realtime-close.pine",
+                format!(
+                    r#"//@version=6
+strategy("Opening close",calc_on_every_tick=true,calc_on_order_fills={recalculate})
+if bar_index==0
+    strategy.entry("L",strategy.long,qty=1)
+if barstate.isrealtime and barstate.isnew
+    strategy.close("L",immediately={immediate})
+"#
+                ),
+            );
+            let hir = analyze_source(&source).hir.unwrap();
+            for (high, low, first) in [(108., 97., 97.), (102., 90., 102.)] {
+                for inferred in [false, true] {
+                    let mut runtime = RealtimeRuntime::new(&hir);
+                    let open = Bar {
+                        time: 120_000,
+                        ..bar_volume(100., 0.)
+                    };
+                    let full = Bar {
+                        time: open.time,
+                        ..bar_ohlc(100., high, low, 101.)
+                    };
+                    let preview = runtime
+                        .seed_open(
+                            &[
+                                bar(100.),
+                                Bar {
+                                    time: 60_000,
+                                    ..bar(100.)
+                                },
+                                open,
+                            ],
+                            None,
+                            true,
+                        )
+                        .unwrap();
+                    assert_eq!(
+                        preview.strategy.unwrap().trades.len(),
+                        usize::from(immediate)
+                    );
+                    if inferred {
+                        runtime.preview_inferred_ohlc(full, None).unwrap();
+                    } else {
+                        let observed = Bar {
+                            time: open.time,
+                            ..bar_ohlc(100., 100_f64.max(first), 100_f64.min(first), first)
+                        };
+                        runtime.update(BarUpdate::forming(observed)).unwrap();
+                    }
+                    let strategy = runtime
+                        .update(BarUpdate::confirmed(full))
+                        .unwrap()
+                        .strategy
+                        .unwrap();
+                    assert_eq!(strategy.trades.len(), 1);
+                    assert_eq!(
+                        strategy.trades[0].exit_price,
+                        if immediate { 100. } else { first },
+                        "recalculate={recalculate} immediate={immediate} inferred={inferred}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn realtime_market_orders_use_only_new_one_sided_extremes() {
     for direction in ["long", "short"] {
         for (high, low, close, expected) in [

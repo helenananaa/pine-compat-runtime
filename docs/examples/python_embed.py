@@ -1,4 +1,4 @@
-"""Minimal Python embedding path for the 0.3.0 release."""
+"""Minimal Python embedding example using an installed wheel."""
 from __future__ import annotations
 
 import json

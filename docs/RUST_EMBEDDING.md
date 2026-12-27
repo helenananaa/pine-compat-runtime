@@ -68,7 +68,31 @@ family is available when the runtime must own its compiled program. Each runtime
 instance owns its execution state; returned results can be retained and modified
 without mutating that state. `Forming` supplies an observed realtime update,
 while `Confirmed` commits the bar; it is not interchangeable with historical
-OHLC-path simulation. See REALTIME_MODEL.md for strategy behavior.
+OHLC-path simulation. See the [realtime model](REALTIME_MODEL.md) for
+strategy behavior.
+
+For a strategy whose chart settings differ from its declaration, derive a
+program before constructing sessions. This example joins a bar partway
+through its lifetime. `bars` includes that forming row. `clocks` supplies one
+execution timestamp per row.
+
+```rust
+let configured = prepared.with_strategy_properties(pine_runtime::StrategyProperties {
+    initial_capital: Some(100_000.0),
+    calc_on_every_tick: Some(true),
+    ..Default::default()
+})?;
+let mut session = pine_runtime::RealtimeRuntime::from_prepared(&configured);
+session.seed_open_without_output(&bars, Some(&clocks), false)
+    .map_err(|error| error.message)?;
+let replica = session.replica();
+```
+
+Use `seed_with_update` to keep the confirmed history and first observation
+separate. Pass prefix clocks in the second argument and the live execution
+timestamp in `RealtimeUpdateContext`. Use `BarUpdate::confirmed` when the
+first observed event itself closes the bar. A failed initial load leaves
+the session available for retry.
 
 For manually constructed HIR, reusing a `CallSiteId` for the same TA callee
 identifies one logical stateful call site. Repeated execution retains that

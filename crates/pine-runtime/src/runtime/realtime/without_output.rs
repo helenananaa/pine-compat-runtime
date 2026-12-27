@@ -12,7 +12,7 @@ impl RealtimeRuntime<'_> {
         update: BarUpdate,
         context: RealtimeUpdateContext,
     ) -> Result<(), RuntimeError> {
-        self.update_inner(update, context, false)?;
+        self.update_inner(update, context, RealtimePrices::Observed)?;
         self.finish_snapshot_update();
         Ok(())
     }
@@ -48,13 +48,16 @@ impl RealtimeRuntime<'_> {
             execution_time,
             opening_update: Some(false),
         };
-        let strategy = self.confirmed.program.script_mode == pine_ir::ScriptMode::Strategy;
-        self.update_inner(BarUpdate::forming(bar), context, strategy)?;
+        self.update_inner(
+            BarUpdate::forming(bar),
+            context,
+            RealtimePrices::InferredAfterOpen,
+        )?;
         self.finish_snapshot_update();
         Ok(())
     }
 
-    fn finish_snapshot_update(&mut self) {
+    pub(super) fn finish_snapshot_update(&mut self) {
         self.revision += 1;
         self.apply_output_retention();
         self.sync_cursor();

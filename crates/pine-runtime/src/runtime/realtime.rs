@@ -2,10 +2,12 @@ use pine_ir::HirProgram;
 
 mod request_feed;
 mod resource_limits;
+mod seed_open;
 mod time_protocol;
 mod without_output;
 pub use request_feed::{REALTIME_REQUEST_FEED_SCHEMA_VERSION, RequestFeedUpdate};
 
+use super::strategy_scheduler::RealtimePrices;
 use super::streaming::OutputCursor;
 use crate::*;
 
@@ -31,8 +33,15 @@ impl<'a> RealtimeRuntime<'a> {
         program: &'a HirProgram,
         request_environment: RequestEnvironment,
     ) -> Self {
+        Self::from_confirmed(HistoricalRuntime::with_request_environment(
+            program,
+            request_environment,
+        ))
+    }
+
+    fn from_confirmed(confirmed: HistoricalRuntime<'a>) -> Self {
         Self {
-            confirmed: HistoricalRuntime::with_request_environment(program, request_environment),
+            confirmed,
             forming: None,
             revision: 0,
             cursor: OutputCursor::default(),
@@ -50,21 +59,13 @@ impl<'a> RealtimeRuntime<'a> {
         request_environment: RequestEnvironment,
         input_overrides: InputOverrides,
     ) -> Self {
-        Self {
-            confirmed: HistoricalRuntime::with_request_environment_and_input_overrides(
+        Self::from_confirmed(
+            HistoricalRuntime::with_request_environment_and_input_overrides(
                 program,
                 request_environment,
                 input_overrides,
             ),
-            forming: None,
-            revision: 0,
-            cursor: OutputCursor::default(),
-            last_changes: None,
-            output_retention: OutputRetention::unlimited(),
-            live_chart: None,
-            chart_bars: Vec::new(),
-            chart_execution_times: None,
-        }
+        )
     }
 
     #[must_use]
@@ -311,7 +312,7 @@ impl<'a> RealtimeRuntime<'a> {
         // Provider updates re-execute the existing forming bar; they are not a
         // second opening observation. Keep its latest execution timestamp.
         context.opening_update = Some(false);
-        self.update_inner(BarUpdate::forming(bar), context, false)?;
+        self.update_inner(BarUpdate::forming(bar), context, RealtimePrices::Observed)?;
         self.revision += 1;
         self.apply_output_retention();
         let mut changes =
@@ -376,7 +377,7 @@ impl<'a> RealtimeRuntime<'a> {
         context: RealtimeUpdateContext,
     ) -> Result<&RuntimeChanges, RuntimeError> {
         let kind = update.kind;
-        self.update_inner(update, context, false)?;
+        self.update_inner(update, context, RealtimePrices::Observed)?;
         self.revision += 1;
         let visibility = if kind == BarUpdateKind::Forming {
             StreamingVisibility::Preview
@@ -417,7 +418,7 @@ impl<'a> RealtimeRuntime<'a> {
         &mut self,
         update: BarUpdate,
         context: RealtimeUpdateContext,
-        infer_path: bool,
+        prices: RealtimePrices,
     ) -> Result<(), RuntimeError> {
         self.validate_chart_update_time(update)?;
         if update.kind == BarUpdateKind::Historical && context.opening_update == Some(false) {
@@ -461,7 +462,7 @@ impl<'a> RealtimeRuntime<'a> {
             }
             BarUpdateKind::Confirmed => {
                 self.validate_confirmed_clock(execution_time)?;
-                let runtime = self.replay_from_confirmed(update, context, infer_path)?;
+                let runtime = self.replay_from_confirmed(update, context, prices)?;
                 self.confirmed = runtime;
                 self.forming = None;
                 self.live_chart = None;
@@ -469,7 +470,7 @@ impl<'a> RealtimeRuntime<'a> {
                 Ok(())
             }
             BarUpdateKind::Forming => {
-                let runtime = self.replay_from_confirmed(update, context, infer_path)?;
+                let runtime = self.replay_from_confirmed(update, context, prices)?;
                 self.forming = Some(runtime);
                 self.live_chart = Some((update.bar, context));
                 Ok(())
@@ -481,7 +482,7 @@ impl<'a> RealtimeRuntime<'a> {
         &mut self,
         update: BarUpdate,
         context: RealtimeUpdateContext,
-        infer_path: bool,
+        prices: RealtimePrices,
     ) -> Result<HistoricalRuntime<'a>, RuntimeError> {
         if update.kind == BarUpdateKind::Forming
             && self.confirmed.program.script_mode == pine_ir::ScriptMode::Strategy
@@ -492,7 +493,7 @@ impl<'a> RealtimeRuntime<'a> {
             // state once, advance the broker transactionally, and retain all
             // user state instead of restoring then cloning it again.
             let mut runtime = self.forming.as_ref().unwrap_or(&self.confirmed).clone();
-            runtime.strategy_scheduler.infer_forming_path = infer_path;
+            runtime.strategy_scheduler.realtime_prices = prices;
             runtime.advance_broker_only_forming(update.bar, context.execution_time)?;
             return Ok(runtime);
         }
@@ -525,7 +526,7 @@ impl<'a> RealtimeRuntime<'a> {
             // evaluating repeated replacements of the same forming bar.
             runtime.selection_scratch = std::mem::take(&mut previous_forming.selection_scratch);
         }
-        runtime.strategy_scheduler.infer_forming_path = infer_path;
+        runtime.strategy_scheduler.realtime_prices = prices;
         let script_passes = runtime.strategy_scheduler.script_passes();
         if let Err(error) = runtime.append_bar_with_prepared_budget(
             update.bar,
@@ -922,21 +923,12 @@ impl RealtimeRuntime<'static> {
         request_environment: RequestEnvironment,
         input_overrides: InputOverrides,
     ) -> Self {
-        Self {
-            confirmed:
-                HistoricalRuntime::from_prepared_with_request_environment_and_input_overrides(
-                    program,
-                    request_environment,
-                    input_overrides,
-                ),
-            forming: None,
-            revision: 0,
-            cursor: OutputCursor::default(),
-            last_changes: None,
-            output_retention: OutputRetention::unlimited(),
-            live_chart: None,
-            chart_bars: Vec::new(),
-            chart_execution_times: None,
-        }
+        Self::from_confirmed(
+            HistoricalRuntime::from_prepared_with_request_environment_and_input_overrides(
+                program,
+                request_environment,
+                input_overrides,
+            ),
+        )
     }
 }

@@ -212,4 +212,7 @@ jobs:
         run: |
           python -m pip install pytest
           python -m pip install --no-index --no-deps "$WHEEL_DIR"/*.whl
-          python -m pytest -q python/tests/test_candidate_embedding.py python/tests/test_native_reconciliation.py
+          python -m pytest -q python/tests/test_candidate_embedding.py python/tests/test_native_reconciliation.py \
+            python/tests/test_realtime_open_seed.py python/tests/test_strategy_properties.py
+          python docs/examples/python_embed.py
+          python docs/examples/realtime/replay.py

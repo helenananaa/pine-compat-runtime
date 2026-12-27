@@ -35,10 +35,12 @@ mod series;
 mod session_windows;
 mod standard_ohlc;
 mod strategy;
+mod strategy_properties;
 pub use standard_ohlc::{
     ChartType, InMemoryStandardOhlcProvider, STANDARD_OHLC_SCHEMA_VERSION, StandardOhlcObservation,
     StandardOhlcPair, StandardOhlcProvider, standard_ohlc_from_json,
 };
+pub use strategy_properties::StrategyProperties;
 mod value;
 
 pub use bar::{Bar, BarUpdate, BarUpdateKind, RealtimeUpdateContext};

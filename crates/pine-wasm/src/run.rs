@@ -248,6 +248,15 @@ fn run_script_csv_with_libraries_and_request_bars_and_input_overrides_internal(
 
 #[wasm_bindgen]
 impl WasmProgram {
+    /// Return a separate program with explicit strategy settings.
+    #[wasm_bindgen(js_name = withStrategyProperties)]
+    pub fn with_strategy_properties(&self, json: &str) -> Result<WasmProgram, JsValue> {
+        let hir = pine_runtime::StrategyProperties::from_json(json)
+            .and_then(|properties| self.hir.with_strategy_properties(properties))
+            .map_err(|err| JsValue::from_str(&err))?;
+        Ok(Self { hir })
+    }
+
     #[wasm_bindgen(js_name = hostRequirements)]
     pub fn host_requirements(&self) -> String {
         pine_runtime::host_requirements_json(&self.hir)

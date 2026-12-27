@@ -23,7 +23,7 @@ The historical `v0.3.1` release contains Linux and Windows wheels only. Adding
 macOS to the workflow does not add assets to that existing release; macOS build
 and installed-wheel test results must pass before claiming macOS validation.
 
-For the current stable release see [0.4.1](releases/v0.4.1.md),
+For the current stable release see [0.5.0](releases/v0.5.0.md),
 [migration and limits](STABLE_MIGRATION.md), and the
 [delivery ledger](DELIVERY_ROADMAP.md).
 Earlier `.local/candidate-0.3.0-rc.1/`, streaming and delivery inventories
@@ -39,7 +39,8 @@ tags, and manual dispatches.
   wheels as 14-day workflow artifacts.
 - A `v*` tag performs the same build and then creates a durable GitHub Release.
 - A manual dispatch also downloads each artifact on a fresh runner and installs
-  it for the embedding and strategy reference tests. On a tag, the download
+  it for embedding, strategy reference, open-chart and property tests plus
+  the Python examples. On a tag, the download
   check retrieves the matching published asset, compares it byte for byte with
   the tested artifact and installs the published wheel. Check all four download
   jobs before announcing the release.
@@ -57,6 +58,7 @@ Before tagging, keep these versions synchronized:
 - `pyproject.toml` project version
 - every workspace crate package version under `crates/*/Cargo.toml`
 - workspace package versions recorded in `Cargo.lock`
+- version assertions in CLI, WASM, Python tests and `docs/examples/wasm_embed.mjs`
 - Git tag without its leading `v`
 
 The manifest builder reads the wheel metadata and fails the release if the tag
@@ -85,8 +87,8 @@ does not match the packaged version or if the four expected wheels are missing.
 5. Create and push the annotated tag at the selected release commit:
 
    ```text
-   git tag -a v0.4.1 -m "Pine Compat Runtime v0.4.1"
-   git push origin v0.4.1
+   git tag -a v0.5.0 -m "Pine Compat Runtime v0.5.0"
+   git push origin v0.5.0
    ```
 
 6. Confirm the tag workflow succeeds and the GitHub Release contains exactly

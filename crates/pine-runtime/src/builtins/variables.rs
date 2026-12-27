@@ -553,9 +553,12 @@ impl<'a> HistoricalRuntime<'a> {
             return self.last_bar_index == Some(self.bars);
         }
         match self.current_bar_update_kind {
-            BarUpdateKind::Historical => self
-                .historical_end
-                .is_none_or(|historical_end| self.bars + 1 == historical_end),
+            // Only the chart may know about a following open bar. Requested
+            // contexts without a chart endpoint use their own dataset length.
+            BarUpdateKind::Historical => self.historical_end.is_none_or(|end| {
+                self.last_bar_index
+                    .map_or(self.bars + 1 == end, |last| last == self.bars)
+            }),
             BarUpdateKind::Forming | BarUpdateKind::Confirmed => true,
         }
     }
@@ -565,7 +568,9 @@ impl<'a> HistoricalRuntime<'a> {
             return self.chart_confirmed_index == Some(self.bars);
         }
         match self.current_bar_update_kind {
-            BarUpdateKind::Historical => self.is_latest_known_bar(),
+            BarUpdateKind::Historical => self
+                .historical_end
+                .is_none_or(|historical_end| self.bars + 1 == historical_end),
             BarUpdateKind::Forming | BarUpdateKind::Confirmed => false,
         }
     }

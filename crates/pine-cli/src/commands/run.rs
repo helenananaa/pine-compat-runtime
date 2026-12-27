@@ -17,6 +17,7 @@ use crate::library_sources::{
 use crate::usage;
 
 mod input_overrides;
+mod realtime_updates;
 
 use input_overrides::{InputOverrideSpec, input_overrides_from_specs, parse_input_override_spec};
 
@@ -40,12 +41,19 @@ pub(crate) fn run_realtime_forming(args: Vec<String>) -> Result<(), String> {
     run_with_options_in_mode(&options, ExecutionMode::RealtimeForming)
 }
 
+pub(crate) fn run_realtime_updates(args: Vec<String>) -> Result<(), String> {
+    let (options, updates) = parse_run_options(&args, true)?;
+    let path = updates.ok_or_else(|| "run-realtime-updates requires --updates".to_owned())?;
+    run_with_options_in_mode(&options, ExecutionMode::RealtimeUpdates(path))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ExecutionMode {
+enum ExecutionMode<'a> {
     Batch,
     Incremental,
     RealtimeHistory,
     RealtimeForming,
+    RealtimeUpdates(&'a str),
 }
 
 #[derive(Debug)]
@@ -56,6 +64,7 @@ struct RunOptions {
     standard_ohlc_path: Option<String>,
     session_windows_path: Option<String>,
     execution_times_path: Option<String>,
+    strategy_properties: Option<pine_runtime::StrategyProperties>,
     chart_context: ChartContext,
     profile: bool,
     request_bars: Vec<RequestBarsSpec>,
@@ -91,7 +100,7 @@ fn run_with_options(options: &RunOptions) -> Result<(), String> {
 
 fn run_with_options_in_mode(
     options: &RunOptions,
-    execution_mode: ExecutionMode,
+    execution_mode: ExecutionMode<'_>,
 ) -> Result<(), String> {
     println!(
         "{}",
@@ -107,7 +116,7 @@ fn run_output_with_options(options: &RunOptions) -> Result<String, String> {
 
 fn run_output_with_options_in_mode(
     options: &RunOptions,
-    execution_mode: ExecutionMode,
+    execution_mode: ExecutionMode<'_>,
 ) -> Result<String, String> {
     if options.profile
         && (options.strategy_alert_template.is_some() || options.strategy_running_alert.is_some())
@@ -132,7 +141,7 @@ fn run_json_with_options(options: &RunOptions) -> Result<String, String> {
 
 fn run_json_with_options_in_mode(
     options: &RunOptions,
-    execution_mode: ExecutionMode,
+    execution_mode: ExecutionMode<'_>,
 ) -> Result<String, String> {
     if options.profile {
         return run_profiled_json_with_options_in_mode(options, execution_mode);
@@ -143,7 +152,7 @@ fn run_json_with_options_in_mode(
 
 fn run_profiled_json_with_options_in_mode(
     options: &RunOptions,
-    execution_mode: ExecutionMode,
+    execution_mode: ExecutionMode<'_>,
 ) -> Result<String, String> {
     let (result, profile) = match execution_mode {
         ExecutionMode::Batch | ExecutionMode::Incremental => {
@@ -158,7 +167,7 @@ fn run_profiled_json_with_options_in_mode(
 
 fn run_result_with_options_in_mode(
     options: &RunOptions,
-    execution_mode: ExecutionMode,
+    execution_mode: ExecutionMode<'_>,
 ) -> Result<RuntimeResult, String> {
     match execution_mode {
         ExecutionMode::Batch | ExecutionMode::Incremental => {
@@ -172,7 +181,7 @@ fn run_result_with_options_in_mode(
 // frames. On Windows the combined debug frame can exhaust the CLI stack.
 fn run_historical<T>(
     options: &RunOptions,
-    execution_mode: ExecutionMode,
+    execution_mode: ExecutionMode<'_>,
     finish: impl FnOnce(&HistoricalRuntime<'_>) -> T,
 ) -> Result<T, String> {
     let input = analysis_input_from_paths(&options.path, &options.library_sources)?;
@@ -184,9 +193,12 @@ fn run_historical<T>(
         }
         return Err("analysis failed".to_owned());
     }
-    let Some(hir) = analysis.hir else {
+    let Some(mut hir) = analysis.hir else {
         return Err("analysis did not produce executable HIR".to_owned());
     };
+    if let Some(properties) = options.strategy_properties {
+        properties.apply_to(&mut hir)?;
+    }
 
     let bars_text = fs::read_to_string(&options.bars_path)
         .map_err(|err| format!("failed to read {}: {err}", options.bars_path))?;
@@ -251,7 +263,7 @@ fn configured_realtime<'a>(
 
 fn run_realtime(
     options: &RunOptions,
-    execution_mode: ExecutionMode,
+    execution_mode: ExecutionMode<'_>,
 ) -> Result<(RuntimeResult, RuntimeProfile), String> {
     let input = analysis_input_from_paths(&options.path, &options.library_sources)?;
     let source = input.root().clone();
@@ -262,9 +274,12 @@ fn run_realtime(
         }
         return Err("analysis failed".to_owned());
     }
-    let Some(hir) = analysis.hir else {
+    let Some(mut hir) = analysis.hir else {
         return Err("analysis did not produce executable HIR".to_owned());
     };
+    if let Some(properties) = options.strategy_properties {
+        properties.apply_to(&mut hir)?;
+    }
 
     let bars_text = fs::read_to_string(&options.bars_path)
         .map_err(|err| format!("failed to read {}: {err}", options.bars_path))?;
@@ -310,13 +325,12 @@ fn run_realtime(
     runtime
         .prepare_magnifier_chart_bar_count(history.len())
         .map_err(|err| format!("runtime failed: {}", err.message))?;
-    match execution_times.as_deref() {
-        Some(times) => {
-            runtime.seed_historical_with_execution_times(history, &times[..history.len()])
-        }
-        None => runtime.seed_historical(history),
+    if let ExecutionMode::RealtimeUpdates(path) = execution_mode {
+        let json =
+            fs::read_to_string(path).map_err(|err| format!("failed to read {path}: {err}"))?;
+        realtime_updates::replay(&mut runtime, history, execution_times.as_deref(), &json)?;
+        return Ok((runtime.result(), runtime.profile()));
     }
-    .map_err(|err| format!("runtime failed: {}", err.message))?;
     if let Some(last) = forming {
         let confirmed_execution_time = execution_times
             .as_ref()
@@ -355,11 +369,21 @@ fn run_realtime(
                 )
                 .map_err(|err| format!("runtime failed: {}", err.message))
         };
-        observe(
-            &mut runtime,
-            BarUpdate::forming(preview),
-            confirmed_execution_time.map(|time| time.saturating_sub(2)),
-        )?;
+        // The endpoint is already known while loading the closed prefix.
+        // Only the first observation is available to the opening execution.
+        runtime
+            .seed_with_update(
+                history,
+                execution_times
+                    .as_deref()
+                    .map(|times| &times[..history.len()]),
+                BarUpdate::forming(preview),
+                pine_runtime::RealtimeUpdateContext {
+                    execution_time: confirmed_execution_time.map(|time| time.saturating_sub(2)),
+                    opening_update: Some(true),
+                },
+            )
+            .map_err(|err| format!("runtime failed: {}", err.message))?;
         let preview_time = confirmed_execution_time.map(|time| time.saturating_sub(1));
         if options.standard_ohlc_path.is_some() {
             observe(&mut runtime, BarUpdate::forming(*last), preview_time)?;
@@ -375,6 +399,14 @@ fn run_realtime(
             BarUpdate::confirmed(*last),
             confirmed_execution_time,
         )?;
+    } else {
+        match execution_times.as_deref() {
+            Some(times) => {
+                runtime.seed_historical_with_execution_times_without_output(history, times)
+            }
+            None => runtime.seed_historical_without_output(history),
+        }
+        .map_err(|err| format!("runtime failed: {}", err.message))?;
     }
     Ok((runtime.confirmed_result(), runtime.confirmed_profile()))
 }
@@ -418,6 +450,14 @@ fn render_strategy_running_alert(
 }
 
 fn parse_options(args: &[String]) -> Result<RunOptions, String> {
+    parse_run_options(args, false).map(|(options, _)| options)
+}
+
+fn parse_run_options(
+    args: &[String],
+    allow_updates: bool,
+) -> Result<(RunOptions, Option<&str>), String> {
+    let mut updates = None;
     let Some(path) = args.first() else {
         return Err(usage());
     };
@@ -428,6 +468,7 @@ fn parse_options(args: &[String]) -> Result<RunOptions, String> {
         standard_ohlc_path: None,
         session_windows_path: None,
         execution_times_path: None,
+        strategy_properties: None,
         chart_context: ChartContext::default(),
         profile: false,
         request_bars: Vec::new(),
@@ -447,6 +488,20 @@ fn parse_options(args: &[String]) -> Result<RunOptions, String> {
     let mut index = 1;
     while index < args.len() {
         match args[index].as_str() {
+            "--strategy-properties" => {
+                index += 1;
+                super::load_strategy_properties(
+                    &mut options.strategy_properties,
+                    args.get(index).ok_or_else(usage)?,
+                )?;
+            }
+            "--updates" if allow_updates => {
+                index += 1;
+                let value = args.get(index).ok_or_else(usage)?;
+                if value.trim().is_empty() || updates.replace(value.as_str()).is_some() {
+                    return Err("expected one nonempty --updates path".to_owned());
+                }
+            }
             "--chart-type" => {
                 index += 1;
                 let value = args.get(index).ok_or_else(usage)?;
@@ -715,7 +770,7 @@ fn parse_options(args: &[String]) -> Result<RunOptions, String> {
             _ => return Err(usage()),
         }
     };
-    Ok(options)
+    Ok((options, updates))
 }
 
 fn parse_strategy_alert_index(value: &str) -> Result<usize, String> {

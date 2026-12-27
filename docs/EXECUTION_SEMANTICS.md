@@ -30,15 +30,12 @@ for bar_index in 0..bars.len():
   commit series values
 ```
 
-This mode is easier to test and should be completed before realtime execution.
-
 ## Realtime Execution
 
-Realtime execution introduces forming bars, repeated updates on the same bar,
-rollback, and later `varip` behavior. This should be a separate milestone.
-
-The first public releases should either reject realtime-only features or mark
-them as approximate.
+Realtime sessions distinguish confirmed history from a live observation.
+Use [an open seed](REALTIME_MODEL.md#choose-the-initial-chart) to include the
+live row in the initial endpoint and calculation window. Replacements roll
+ordinary script state back and preserve `varip` and successful broker events.
 
 ## Execution Clock
 
@@ -453,9 +450,9 @@ position is open and `0` when flat. Supported market `strategy.entry` fills at t
 script statements on that fill bar. Supported `strategy.close` and
 `strategy.close_all` calls place market close orders that fill at the next
 historical bar open, so later statements on the signal bar still see the
-pre-fill strategy state. Const/simple `immediately=true` fills that close at
-the current bar close through the scheduler current-tick market phase after the
-command is placed, so later statements on the same bar see the filled close.
+pre-fill strategy state. Const/simple `immediately=true` settles at the
+current mark after the script pass. Statements within that pass still see
+the pre-close account. The broker snapshot includes the completed trade.
 Series or non-bool `immediately` remains rejected.
 Const bool `process_orders_on_close=true` fills eligible market
 `strategy.entry`, `strategy.order`, `strategy.close`, and `strategy.close_all`
@@ -474,14 +471,11 @@ open, and can fill price-based entries placed on that pass on later ticks of
 the same bar. Series history, plots, and `ta.*` state are restored to the bar-start
 checkpoint before each extra pass so they do not consume an extra bar;
 `var` persists across extra passes. Extra passes are bounded by the internal
-recalculation-pass guardrail. Const bool `calc_on_every_tick=true` executes strategy statements on each
-host-provided forming update, using the 21c confirmed-checkpoint replay:
-`var` rolls back from confirmed state, `varip` persists across forming
-updates, and abandoned forming orders, fills, alerts, plots, and drawings
-do not leak into the confirmed result. Default `calc_on_every_tick=false`
-does not execute strategy code on forming updates; the confirmed update
-runs the bar once. Historical bars are unchanged by this setting because
-they have no host-provided realtime ticks.
+recalculation-pass guardrail. Const bool `calc_on_every_tick=true` enables
+strategy execution on each observed forming update. With the default false
+setting, the script waits for confirmation unless a fill triggers it.
+Successful broker events survive the rollback of ordinary script state.
+This switch leaves historical execution unchanged.
 Bar magnifier lower-timeframe data is a host-owned MagnifierInputV1 envelope
 (`schemaVersion` 1, zero-based `chartBars` groups). CLI `--magnifier-bars`,
 Python `magnifier_bars`, and WASM `$magnifier` share one decoder. Named const
@@ -599,8 +593,10 @@ Forming-bar realtime updates with `calc_on_every_tick=true` re-execute from
 the last confirmed checkpoint.
 The runtime seeds `varip` and the broker from the previous successful forming
 update. Orders, cancellations, activations, fills and broker fill alerts survive
-user-state rollback. Failed updates remain atomic. Each supplied realtime close
-is an observed price tick. For pending market entries and closes, a same-bar
+user-state rollback. Failed updates remain atomic. At initial load,
+[a mid-bar seed](REALTIME_MODEL.md#joining-a-live-bar) can settle carried
+orders over the elapsed range. Each subsequent realtime close is an observed
+price tick. For pending market entries and closes, a same-bar
 update that expands exactly one cumulative extreme uses that new extreme as
 the fill price before the script executes. Repeated extremes use close, as do
 first observations and currently unqualified two-sided range expansions.
@@ -608,7 +604,9 @@ Price-condition orders still evaluate the supplied close; this market-order
 rule does not introduce an interpolated path or additional script executions.
 Pending orders can execute even when normal strategy calculations wait for close.
 When a fill-triggered calculation executes, it replaces the ordinary calculation
-for that realtime update. A non-calculating update preserves the latest user
+for that realtime update. Immediate and closing settlements do not create
+another tick. With `calc_on_order_fills=true`, the next observation can
+run the strategy after such a settlement. A non-calculating update preserves the latest user
 state and visible output. Confirmation commits the resulting bar history;
 `confirmed_result()` remains the last committed snapshot until then.
 See LIVE_TICK_REFERENCE_AUDIT.md for native coverage and unresolved input limits.

@@ -1,12 +1,17 @@
 # Independent runtime delivery
 
-The current release is **0.4.1**. It corrects strategy fills, sizing and HMA
-warm-up. Start with [upgrade guidance](releases/v0.4.1.md),
-[qualification results](qualifications/v0.4.1.md),
-[native comparisons](NATIVE_RECONCILIATION_20261227.md) and
+The current release is **0.5.0**. It separates open-chart loading from
+closed history, corrects realtime fill timing and adds chart strategy overrides.
+Start with [upgrade guidance](releases/v0.5.0.md),
+[qualification results](qualifications/v0.5.0.md),
+[observed updates and remaining differences](qualifications/v0.5.0-realtime.md) and
 [supported hosts](DELIVERY_SURFACES.md).
 
 ## Earlier releases
+
+[0.4.1](releases/v0.4.1.md) corrected historical fills, sizing and HMA
+warm-up. Its [native comparison](NATIVE_RECONCILIATION_20261227.md) and
+[qualification results](qualifications/v0.4.1.md) retain their original pins.
 
 [0.4.0](releases/v0.4.0.md) introduced ordered chart inputs, fixed-history
 extensions and compact external appends. [0.3.3](releases/v0.3.3.md)

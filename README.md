@@ -42,7 +42,7 @@ application to a charting service.
 
 ## Quick Start
 
-The downloads below are the stable `v0.4.1` release. See
+The downloads below are the stable `v0.5.0` release. See
 [interface acceptance](docs/HOST_INTERFACES_ACCEPTANCE_20261007.md),
 [migration and limits](docs/STABLE_MIGRATION.md),
 [delivery surfaces](docs/DELIVERY_SURFACES.md), and
@@ -54,34 +54,34 @@ a manifest, and SHA-256
 checksums. Rust, CLI and WASM can be built from the tag. Compatibility is
 qualified for the named Pine subset.
 
-Version 0.4.1 corrects historical strategy fills, exit quantities and HMA
-smoothing. Recheck saved backtests with the same initial capital, price grid
-and quantity step. See the [release notes](docs/releases/v0.4.1.md),
-[qualification results](docs/qualifications/v0.4.1.md) and
-[trade-by-trade comparison](docs/NATIVE_RECONCILIATION_20261227.md).
-The [0.4.0 host interfaces](docs/releases/v0.4.0.md) and public schema
-versions are unchanged.
+Version 0.5.0 lets you load a chart partway through a live bar, replay
+observed updates and match chart strategy settings without editing Pine.
+Try the [four-update example](docs/REALTIME_MODEL.md#replaying-recorded-observations).
+See the [release notes](docs/releases/v0.5.0.md),
+[qualification results](docs/qualifications/v0.5.0.md) and
+[realtime comparisons](docs/qualifications/v0.5.0-realtime.md).
+Existing output schemas are unchanged.
 See [Releasing Binary Wheels](docs/RELEASING.md) for the wheel matrix.
 
 Linux x86-64:
 
 ```bash
 python -m pip install \
-  "https://github.com/helenananaa/pine-compat-runtime/releases/download/v0.4.1/pine_compat_runtime-0.4.1-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+  "https://github.com/helenananaa/pine-compat-runtime/releases/download/v0.5.0/pine_compat_runtime-0.5.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
 ```
 
 Windows x86-64:
 
 ```powershell
-py -m pip install "https://github.com/helenananaa/pine-compat-runtime/releases/download/v0.4.1/pine_compat_runtime-0.4.1-cp310-abi3-win_amd64.whl"
+py -m pip install "https://github.com/helenananaa/pine-compat-runtime/releases/download/v0.5.0/pine_compat_runtime-0.5.0-cp310-abi3-win_amd64.whl"
 ```
 
 macOS Apple Silicon or Intel (automatically selects the matching wheel):
 
 ```bash
 # Requires GitHub CLI; download wheels into dist/ first.
-gh release download v0.4.1 --repo helenananaa/pine-compat-runtime --pattern '*.whl' --dir dist
-python3 -m pip install --no-index --find-links dist pine-compat-runtime==0.4.1
+gh release download v0.5.0 --repo helenananaa/pine-compat-runtime --pattern '*.whl' --dir dist
+python3 -m pip install --no-index --find-links dist pine-compat-runtime==0.5.0
 ```
 
 Then run an indicator directly from Python:
@@ -112,7 +112,7 @@ partial strategy broker output — all without requiring a chart UI.
 ## What Works Today
 
 The current source tree provides a broad indicator runtime and a deliberately
-bounded strategy runtime. Features below describe the `v0.4.1` source and current release wheels.
+bounded strategy runtime. Features below describe the `v0.5.0` source and current release wheels.
 
 | Area | Current executable subset |
 | --- | --- |
@@ -157,7 +157,7 @@ and its referenced fixtures are the source of truth. See
 | Surface | Best for | Entry point |
 | --- | --- | --- |
 | Python | notebooks, research services, data pipelines, application plugins | `run_script(...)`, reusable `Program`, or persistent `RealtimeSession` |
-| CLI | shell workflows, fixtures, compatibility checks, JSON generation | `pine-compat run`, `run-incremental`, `run-realtime-history`, `run-realtime-forming`, `analyze`, `requirements`, `fmt-ast`, and `matrix` |
+| CLI | shell workflows, fixtures, compatibility checks, JSON generation | `pine-compat run`, `run-incremental`, `run-realtime-history`, `run-realtime-forming`, `run-realtime-updates`, `analyze`, `requirements`, `fmt-ast`, and `matrix` |
 | Rust | native applications and deeper runtime embedding | workspace crates under [`crates/`](crates), [embedding walkthrough](docs/RUST_EMBEDDING.md) |
 | WASM | browser, Node.js, and sandboxed JavaScript hosts | `compileScript`, `analyzeScript`, `runScriptCsv`, `Program.runCsv`, and `Program.realtimeSession` |
 
@@ -181,22 +181,45 @@ program = pine_compat.compile_script(source)
 result = program.run(bars, input_overrides={length_id: 50})
 ```
 
-Current development builds can inspect a compiled program's potential host inputs
-before supplying data (this API is unreleased):
+Inspect the compiled program's potential host inputs before supplying data.
 
 ```python
 requirements = program.host_requirements()
 ```
 
 This reports chart/account assumptions, requested contexts, execution-clock
-usage and optional Magnifier/session-window fallbacks. It is a conservative
-inventory, not a dataset-readiness verdict. CLI `pine-compat requirements` and
+usage and optional Magnifier/session-window fallbacks. The inventory may
+include conditional reads. CLI `pine-compat requirements` and
 WASM `Program.hostRequirements()` expose the same versioned contract. See
 [host input discovery](docs/HOST_REQUIREMENTS.md).
 
-For a persistent realtime stream, create one session, seed its complete
-confirmed history once, replace the current forming bar as ticks arrive, and
-commit that same timestamp when the bar closes:
+When a chart already has an open bar, include it in the initial load.
+The last closed bar is then `islastconfirmedhistory` and the live bar is
+`islast`. In this strategy example the host joins after the opening tick.
+
+```python
+strategy = pine_compat.compile_script('''//@version=6
+strategy("Open chart")
+if barstate.islastconfirmedhistory
+    strategy.entry("A", strategy.long, qty=1)
+plot(strategy.position_size)
+''')
+configured = strategy.with_strategy_properties(
+    initial_capital=100_000, calc_on_every_tick=True
+)
+confirmed_bars = bars[:-1]
+forming_bar = dict(bars[-1], high=14.0, close=13.5, volume=50)
+replacement_forming_bar = dict(forming_bar, close=13.75, volume=75)
+closed_bar = dict(forming_bar, close=14.0, volume=100)
+session = configured.realtime_session()
+preview = session.seed_open([*confirmed_bars, forming_bar], opening_update=False)
+assert preview["strategy"]["orders"][0]["price"] == forming_bar["open"]
+confirmed = session.update_confirmed(closed_bar)
+```
+
+If the stream begins with closed bars and the host learns of a new bar
+later, seed the closed history once. Replace the live bar as ticks arrive
+and commit that same timestamp at the close.
 
 ```python
 session = program.realtime_session(input_overrides={length_id: 50})
@@ -253,15 +276,14 @@ and [streaming expansion](docs/STREAMING_EXPANSION_AUDIT.md) for measured scope.
 
 To correct confirmed history from time `T`, call `session.correct(T, suffix)` (Rust `correct_historical`, WASM `correct`). The session keeps bars with `time < T` and replays that prefix plus the suffix. `session.replay(...)` still replaces the entire confirmed list. Forming state is discarded. Replicas must `reset` from `stream_snapshot()`; neither operation is a linear change.
 
-Development builds also accept `seed(bars, execution_times=[...])` and
+Sessions accept `seed(bars, execution_times=[...])` and
 `update_forming`/`update_confirmed(..., execution_time=...)` for scripts reading
 `timenow`. The clock is supplied by the host; it is never read from the machine
 inside the core.
 
-Development builds also accept `opening_update=False` on forming or confirmed
-updates when the host attaches to a bar that is already open. Omitting it
-retains first-observation inference. See the
-[opening-context contract](docs/REALTIME_OPENING_CONTEXT_AUDIT.md).
+On individual forming or confirmed updates, `opening_update=False` sets the
+opening flag for a single observation. For the one-time handling of orders
+active before attachment, see [joining a live bar](docs/REALTIME_MODEL.md#joining-a-live-bar).
 
 `update_forming` rolls ordinary `var` state back to the last confirmed bar and
 preserves `varip` state across replacements. The session rejects updates before
@@ -319,7 +341,17 @@ cargo run --release -p pine-cli -- run \
   --bars tests/fixtures/runtime/bars.csv
 ```
 
-Analyze without executing, or inject host-owned request and library data:
+Replay [ordered observations](docs/REALTIME_MODEL.md#replaying-recorded-observations)
+using the included history, clocks and chart settings.
+
+```bash
+d=docs/examples/realtime
+cargo run --locked --release -p pine-cli -- run-realtime-updates "$d/orders.pine" \
+  --bars "$d/history.csv" --execution-times "$d/clocks.txt" \
+  --updates "$d/updates.json" --strategy-properties "$d/properties.json"
+```
+
+Analyze without executing, or inject host-owned request and library data.
 
 ```bash
 cargo run -p pine-cli -- analyze script.pine
@@ -347,7 +379,9 @@ scripts/check_wasm_node.sh
 
 For `timenow`, pass `{"$executionTimes":[...]}` in the request-host JSON used
 by a `*WithRequestBars` entry point, including compiled `Program` runs.
-Realtime hosts seed CSV history once, then apply JSON bars:
+If the last CSV row is already forming, use `session.seedOpen(barsCsv,
+JSON.stringify({openingUpdate: false}))` for mid-bar attachment.
+With a CSV of closed bars only, seed the history once and apply JSON bars.
 
 ```js
 const session = program.realtimeSession();
@@ -363,7 +397,7 @@ behavior.
 
 ## Honest Compatibility
 
-The stable `0.4.1` release retains the documented executable Pine subset.
+The stable `0.5.0` release retains the documented executable Pine subset.
 Current boundaries include:
 
 - the strategy broker model is still a partial side-aware long/short subset;

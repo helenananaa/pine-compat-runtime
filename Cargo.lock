@@ -290,26 +290,27 @@ dependencies = [
 
 [[package]]
 name = "pine-builtins"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "pine-ir",
 ]
 
 [[package]]
 name = "pine-cli"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "pine-builtins",
  "pine-host-support",
  "pine-runtime",
  "pine-sema",
  "pine-syntax",
+ "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "pine-host-support"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "pine-runtime",
  "serde",
@@ -318,11 +319,11 @@ dependencies = [
 
 [[package]]
 name = "pine-ir"
-version = "0.4.1"
+version = "0.5.0"
 
 [[package]]
 name = "pine-python"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "pine-host-support",
  "pine-ir",
@@ -335,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "pine-runtime"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -352,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "pine-sema"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "pine-builtins",
  "pine-ir",
@@ -361,11 +362,11 @@ dependencies = [
 
 [[package]]
 name = "pine-syntax"
-version = "0.4.1"
+version = "0.5.0"
 
 [[package]]
 name = "pine-wasm"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "pine-host-support",
  "pine-ir",

@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "updates": [
+    {
+      "kind": "forming", "executionTime": 145000, "openingUpdate": false,
+      "bar": {"time": 120000, "open": 100, "high": 120, "low": 94, "close": 106, "volume": 8}
+    },
+    {
+      "kind": "forming", "executionTime": 148000,
+      "bar": {"time": 120000, "open": 100, "high": 120, "low": 94, "close": 107, "volume": 9}
+    },
+    {
+      "kind": "forming", "executionTime": 151000,
+      "bar": {"time": 120000, "open": 100, "high": 120, "low": 94, "close": 108, "volume": 11}
+    },
+    {
+      "kind": "confirmed", "executionTime": 180000,
+      "bar": {"time": 120000, "open": 100, "high": 120, "low": 94, "close": 109, "volume": 12}
+    }
+  ]
+}

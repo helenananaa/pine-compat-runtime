@@ -78,7 +78,7 @@ require('./wasm_alert_templates.cjs')(process.argv[2]);
 for (const name of ['analyzeScript', 'runScriptCsv', 'compileScript', 'packageVersion']) {
   assert.equal(typeof pine[name], 'function', `missing Wasm export ${name}`);
 }
-assert.equal(pine.packageVersion(), '0.4.1');
+assert.equal(pine.packageVersion(), '0.5.0');
 
 const source = '//@version=6\nindicator("node smoke")\nplot(close * 2)\n';
 const bars = [
@@ -328,6 +328,86 @@ program.free();
     assertEnvelope();
   }
   consumer.free(); stateOnly.free(); ordinary.free(); compiled.free();
+}
+
+// Strategy settings apply to the derived handle, including its host contract.
+{
+  const code = '//@version=6\nstrategy("Properties",initial_capital=1000,default_qty_type=strategy.percent_of_equity,default_qty_value=10)\nif bar_index==0\n    strategy.entry("L",strategy.long)\nplot(strategy.initial_capital)';
+  const original = pine.compileScript(code);
+  const custom = original.withStrategyProperties('{"initialCapital":2500,"calcOnEveryTick":true,"calcOnOrderFills":true,"processOrdersOnClose":true}');
+  assert.throws(() => original.withStrategyProperties('{"initialCapital":0}'), /positive/);
+  assert.throws(() => original.withStrategyProperties('{"calcOnEveryTick":0}'), /boolean/);
+  assert.throws(() => original.withStrategyProperties('{"capital":0}'), /unknown field/);
+  for (const key of ['calcOnEveryTick', 'calcOnOrderFills', 'processOrdersOnClose']) {
+    assert.equal(JSON.parse(original.hostRequirements()).execution[key], false);
+    assert.equal(JSON.parse(custom.hostRequirements()).execution[key], true);
+  }
+  assert.equal(JSON.parse(original.runCsv(bars)).strategy.orders[0].qty, 100);
+  const derived = JSON.parse(custom.runCsv(bars));
+  assert.equal(derived.strategy.orders[0].qty, 250);
+  const live = custom.realtimeSession();
+  custom.free(); original.free();
+  assert.deepEqual(JSON.parse(live.seed(bars)), derived);
+  live.free();
+}
+
+// An open chart has one more visible row than its confirmed history.
+{
+  const code = '//@version=6\nindicator("open")\nplot(last_bar_index)\nplot(barstate.islast ? 1 : 0)\nplot(barstate.islastconfirmedhistory ? 1 : 0)\nplot(barstate.isnew ? 1 : 0)\nplot(timenow)';
+  const compiled = pine.compileScript(code);
+  const rt = compiled.realtimeSession();
+  const state = compiled.realtimeSession();
+  assert.throws(() => rt.seedOpen(bars, '{"openingUpdate":0}'), /must be a bool/);
+  assert.throws(() => rt.seedOpen(bars, '{"executionTimes":[1]}'), /timestamp count/);
+  assert.throws(() => rt.seedOpen(bars, '{"unknown":42}'), /unknown field/);
+  assert.throws(() => rt.seedOpen(bars), /execution timestamp/);
+  assert.equal(rt.isSeeded, false);
+  const options = '{"executionTimes":[10,20,30],"openingUpdate":false}';
+  const initial = rt.seedOpen(bars, options);
+  assert.equal(state.seedOpenState(bars, options), undefined);
+  assert.equal(state.result(), initial);
+  assert.equal(rt.confirmedBars, 2);
+  assert.deepEqual(JSON.parse(initial).plots.map(p => p.values),
+    [[2,2,2],[0,0,1],[0,1,0],[1,1,0],[10,20,30]]);
+  assert.throws(() => rt.seedState(bars), /already been seeded/);
+  const consumer = state.replica();
+  const closing = JSON.stringify({time:2,open:3,high:4,low:3,close:4,volume:2});
+  consumer.apply(state.applyConfirmedWithContext(closing, '{"executionTime":40}'));
+  assert.equal(consumer.result(), state.result());
+  assert.deepEqual(JSON.parse(state.result()).plots[4].values, [10,20,40]);
+  consumer.free(); state.free(); rt.free(); compiled.free();
+}
+
+// A carried market entry buys at the elapsed open. Its immediate close
+// settles at the observed price. Pine sees the settlement on the next tick.
+{
+  const read = name => require('node:fs').readFileSync(
+    path.join(__dirname, '../../docs/examples/realtime', name), 'utf8');
+  const base = pine.compileScript(read('orders.pine'));
+  const program = base.withStrategyProperties(read('properties.json'));
+  const rt = program.realtimeSession();
+  const [start, ...rest] = JSON.parse(read('updates.json')).updates;
+  const columns = ['time', 'open', 'high', 'low', 'close', 'volume'];
+  const csv = read('history.csv').trimEnd() + '\n' + columns.map(k => start.bar[k]).join(',');
+  const executionTimes = read('clocks.txt').trim().split(/\s+/).map(Number);
+  executionTimes.push(start.executionTime);
+  const first = JSON.parse(rt.seedOpen(csv, JSON.stringify({
+    openingUpdate: start.openingUpdate, executionTimes,
+  })));
+  const sample = result => result.plots.map(p => p.values.at(-1));
+  assert.deepEqual(sample(first), [1,1,0,145000]);
+  assert.equal(first.strategy.trades[0].entryPrice, 100);
+  assert.equal(first.strategy.trades[0].exitPrice, 106);
+  const replica = rt.replica();
+  const expected = [[2,0,1,148000], [3,2,1,151000], [4,2,1,180000]];
+  for (const [i, {kind, bar, executionTime}] of rest.entries()) {
+    const method = kind === 'forming' ? 'applyFormingWithContext' : 'applyConfirmedWithContext';
+    replica.apply(rt[method](JSON.stringify(bar), JSON.stringify({executionTime})));
+    assert.equal(replica.result(), rt.result());
+    assert.deepEqual(sample(JSON.parse(rt.result())), expected[i]);
+  }
+  assert.deepEqual(JSON.parse(rt.result()).strategy.orders.map(o => o.price), [100,106,108]);
+  replica.free(); rt.free(); program.free(); base.free();
 }
 
 // Execution timestamps supplied with state-only seed remain the replay clock.

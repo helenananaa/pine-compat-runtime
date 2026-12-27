@@ -236,7 +236,9 @@ impl<'a> HistoricalRuntime<'a> {
             return Ok(PineValue::Na);
         };
         let half_length = (length / 2).max(1);
-        let smooth_length = (length as f64).sqrt().round().max(1.0) as usize;
+        // Both HMA subwindows truncate. For example HMA(23) smooths
+        // the 11- and 23-bar WMA difference over four bars.
+        let smooth_length = length.isqrt();
         let source = source.as_f64();
 
         self.update_rolling_window_key(RollingWindowKey::HmaFull(call_site_id), source, length);

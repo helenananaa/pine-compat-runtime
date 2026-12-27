@@ -499,9 +499,9 @@ fn hma_tail_reuse_matches_legacy_three_windows_for_every_output_bit() {
     let mut full = RollingWindowState::default();
     let mut smooth = RollingWindowState::default();
     for index in 0..8192 {
-        let length = [1, 2, 3, 7, 8, 31, 32, 127, 4, 65][(index / 256) % 10];
+        let length = [1_usize, 2, 3, 7, 8, 31, 32, 127, 4, 65][(index / 256) % 10];
         let half_length = (length / 2).max(1);
-        let smooth_length = (length as f64).sqrt().round().max(1.0) as usize;
+        let smooth_length = length.isqrt();
         let source = if index.is_multiple_of(257) {
             None
         } else {

@@ -44,12 +44,67 @@ fn assert_plot_bits(actual: &RuntimeResult, expected: &RuntimeResult) {
 }
 
 #[test]
+fn hma_truncates_both_windows_across_versions_and_forming_replacements() {
+    let bars: Vec<_> = (0..40)
+        .map(|i| Bar {
+            time: i,
+            ..bar(100. + ((i * 11) % 17) as f64)
+        })
+        .collect();
+    for (version, declaration, ns) in [
+        (4, "study", ""),
+        (5, "indicator", "ta."),
+        (6, "indicator", "ta."),
+    ] {
+        let mut text = format!("//@version={version}\n{declaration}(\"HMA windows\")\n");
+        let cases = [
+            (3, 1, 1),
+            (4, 2, 2),
+            (7, 3, 2),
+            (23, 11, 4),
+            (24, 12, 4),
+            (25, 12, 5),
+        ];
+        for (n, half, smooth) in cases {
+            text.push_str(&format!(
+                "plot({ns}hma(close, {n}))\nplot({ns}wma(2 * {ns}wma(close, {half}) - {ns}wma(close, {n}), {smooth}))\n"
+            ));
+        }
+        let hir = program(&text);
+        let reference = run_historical(&hir, &bars).unwrap();
+        for ((n, _, smooth), pair) in cases.into_iter().zip(reference.plots.chunks_exact(2)) {
+            let values = &pair[0].values;
+            assert_eq!(
+                values.iter().position(|v| v.as_f64().is_some()),
+                Some(n + smooth - 2)
+            );
+            assert_eq!(values, &pair[1].values, "version {version}, length {n}");
+        }
+        let mut runtime = RealtimeRuntime::new(&hir);
+        for &candle in &bars[..39] {
+            runtime.update(BarUpdate::historical(candle)).unwrap();
+        }
+        let mut changed = bars.clone();
+        changed[39] = Bar {
+            time: 39,
+            ..bar(80.)
+        };
+        let preview = runtime.update(BarUpdate::forming(changed[39])).unwrap();
+        assert_plot_bits(&preview, &run_historical(&hir, &changed).unwrap());
+        let replacement = runtime.update(BarUpdate::forming(bars[39])).unwrap();
+        assert_plot_bits(&replacement, &reference);
+        let confirmed = runtime.update(BarUpdate::confirmed(bars[39])).unwrap();
+        assert_plot_bits(&confirmed, &reference);
+    }
+}
+
+#[test]
 fn wma_hma_extreme_constants_keep_warmup_and_recover_constant_bits() {
     for length in [1_usize, 2, 3, 16] {
         let hir = program(&format!(
             "indicator(\"extreme weighted constants\")\nplot(ta.wma(close, {length}))\nplot(ta.hma(close, {length}))\n"
         ));
-        let count = length + (length as f64).sqrt().round() as usize + 2;
+        let count = length + length.isqrt() + 2;
         let reference = run_historical(&hir, &vec![bar(1.0); count]).unwrap();
         for value in [1e308, -1e308, f64::MAX, -f64::MAX] {
             let actual = run_historical(&hir, &vec![bar(value); count]).unwrap();

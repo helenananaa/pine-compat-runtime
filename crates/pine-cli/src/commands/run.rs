@@ -64,6 +64,7 @@ struct RunOptions {
     standard_ohlc_path: Option<String>,
     session_windows_path: Option<String>,
     execution_times_path: Option<String>,
+    strategy_properties: Option<pine_runtime::StrategyProperties>,
     chart_context: ChartContext,
     profile: bool,
     request_bars: Vec<RequestBarsSpec>,
@@ -192,9 +193,12 @@ fn run_historical<T>(
         }
         return Err("analysis failed".to_owned());
     }
-    let Some(hir) = analysis.hir else {
+    let Some(mut hir) = analysis.hir else {
         return Err("analysis did not produce executable HIR".to_owned());
     };
+    if let Some(properties) = options.strategy_properties {
+        properties.apply_to(&mut hir)?;
+    }
 
     let bars_text = fs::read_to_string(&options.bars_path)
         .map_err(|err| format!("failed to read {}: {err}", options.bars_path))?;
@@ -270,9 +274,12 @@ fn run_realtime(
         }
         return Err("analysis failed".to_owned());
     }
-    let Some(hir) = analysis.hir else {
+    let Some(mut hir) = analysis.hir else {
         return Err("analysis did not produce executable HIR".to_owned());
     };
+    if let Some(properties) = options.strategy_properties {
+        properties.apply_to(&mut hir)?;
+    }
 
     let bars_text = fs::read_to_string(&options.bars_path)
         .map_err(|err| format!("failed to read {}: {err}", options.bars_path))?;
@@ -461,6 +468,7 @@ fn parse_run_options(
         standard_ohlc_path: None,
         session_windows_path: None,
         execution_times_path: None,
+        strategy_properties: None,
         chart_context: ChartContext::default(),
         profile: false,
         request_bars: Vec::new(),
@@ -480,6 +488,13 @@ fn parse_run_options(
     let mut index = 1;
     while index < args.len() {
         match args[index].as_str() {
+            "--strategy-properties" => {
+                index += 1;
+                super::load_strategy_properties(
+                    &mut options.strategy_properties,
+                    args.get(index).ok_or_else(usage)?,
+                )?;
+            }
             "--updates" if allow_updates => {
                 index += 1;
                 let value = args.get(index).ok_or_else(usage)?;

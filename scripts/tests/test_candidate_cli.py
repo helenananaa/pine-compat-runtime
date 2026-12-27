@@ -89,6 +89,53 @@ class CandidateCliTests(unittest.TestCase):
         )
         self.assertEqual(json.loads(incremental.stdout)['plots'][0]['values'], payload['plots'][0]['values'])
 
+    def test_observed_updates_and_strategy_properties_on_the_shipped_cli(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            source, history, updates, settings = [base / f for f in (
+                'chart.pine', 'bars.csv', 'updates.json', 'properties.json'
+            )]
+            source.write_text('''//@version=6
+strategy("Timeline", initial_capital=1000)
+if barstate.isrealtime and barstate.isnew
+    strategy.entry("A",strategy.long,qty=1)
+plot(strategy.initial_capital)
+plot(last_bar_index)
+plot(barstate.islastconfirmedhistory ? 1 : 0)
+''', encoding='utf-8')
+            history.write_text('time,open,high,low,close,volume\n0,9,9,9,9,1\n', encoding='utf-8')
+            settings.write_text('{"initialCapital":3000,"calcOnEveryTick":true}', encoding='utf-8')
+            updates.write_text(json.dumps({'schemaVersion': 1, 'updates': [
+                {'kind': 'forming', 'bar': dict(time=60000, open=10, high=10, low=10, close=10, volume=0)},
+                {'kind': 'forming', 'bar': dict(time=60000, open=10, high=11, low=10, close=11, volume=1)},
+                {'kind': 'confirmed', 'bar': dict(time=60000, open=10, high=13, low=10, close=13, volume=2)},
+            ]}), encoding='utf-8')
+
+            def invoke(mode, *args, success=True):
+                result = subprocess.run(
+                    [str(self.binary), mode, str(source), *map(str, args)],
+                    cwd=ROOT, text=True, capture_output=True,
+                )
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                return json.loads(result.stdout) if success else result.stderr
+
+            props = ['--strategy-properties', settings]
+            feed = ['--bars', history, '--updates', updates]
+            self.assertTrue(invoke('requirements', *props)['execution']['calcOnEveryTick'])
+            self.assertFalse(invoke('requirements')['execution']['calcOnEveryTick'])
+            actual = invoke('run-realtime-updates', *feed, *props)
+            self.assertEqual([p['values'] for p in actual['plots']], [[3000, 3000], [1, 1], [1, 0]])
+            self.assertEqual([o['price'] for o in actual['strategy']['orders']], [11])
+            self.assertEqual(invoke('run-realtime-updates', *feed)['strategy']['orders'], [])
+            for mode in ['run', 'run-incremental', 'run-realtime-history', 'run-realtime-forming']:
+                self.assertEqual(invoke(mode, '--bars', history, *props)['plots'][0]['values'], [3000])
+            invoke('run', *feed, success=False)
+            invoke('run-realtime-updates', '--bars', history, success=False)
+            invoke('run-realtime-updates', *feed, '--updates', updates, success=False)
+            invoke('requirements', *props, *props, success=False)
+            settings.write_text('{"calcOnEveryTick":"false"}', encoding='utf-8')
+            invoke('run-realtime-updates', *feed, *props, success=False)
+
 
 if __name__ == '__main__':
     unittest.main()

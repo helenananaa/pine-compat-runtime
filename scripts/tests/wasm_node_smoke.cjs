@@ -330,6 +330,27 @@ program.free();
   consumer.free(); stateOnly.free(); ordinary.free(); compiled.free();
 }
 
+// Strategy settings apply to the derived handle, including its host contract.
+{
+  const code = '//@version=6\nstrategy("Properties",initial_capital=1000,default_qty_type=strategy.percent_of_equity,default_qty_value=10)\nif bar_index==0\n    strategy.entry("L",strategy.long)\nplot(strategy.initial_capital)';
+  const original = pine.compileScript(code);
+  const custom = original.withStrategyProperties('{"initialCapital":2500,"calcOnEveryTick":true,"calcOnOrderFills":true,"processOrdersOnClose":true}');
+  assert.throws(() => original.withStrategyProperties('{"initialCapital":0}'), /positive/);
+  assert.throws(() => original.withStrategyProperties('{"calcOnEveryTick":0}'), /boolean/);
+  assert.throws(() => original.withStrategyProperties('{"capital":0}'), /unknown field/);
+  for (const key of ['calcOnEveryTick', 'calcOnOrderFills', 'processOrdersOnClose']) {
+    assert.equal(JSON.parse(original.hostRequirements()).execution[key], false);
+    assert.equal(JSON.parse(custom.hostRequirements()).execution[key], true);
+  }
+  assert.equal(JSON.parse(original.runCsv(bars)).strategy.orders[0].qty, 100);
+  const derived = JSON.parse(custom.runCsv(bars));
+  assert.equal(derived.strategy.orders[0].qty, 250);
+  const live = custom.realtimeSession();
+  custom.free(); original.free();
+  assert.deepEqual(JSON.parse(live.seed(bars)), derived);
+  live.free();
+}
+
 // An open chart has one more visible row than its confirmed history.
 {
   const code = '//@version=6\nindicator("open")\nplot(last_bar_index)\nplot(barstate.islast ? 1 : 0)\nplot(barstate.islastconfirmedhistory ? 1 : 0)\nplot(barstate.isnew ? 1 : 0)\nplot(timenow)';

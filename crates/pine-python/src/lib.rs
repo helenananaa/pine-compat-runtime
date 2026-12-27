@@ -46,6 +46,48 @@ struct PyProgram {
 
 #[pymethods]
 impl PyProgram {
+    /// Return a new program with explicit strategy settings. The original
+    /// program and all running sessions keep their current properties.
+    #[pyo3(signature = (*, initial_capital=None, calc_on_every_tick=None, calc_on_order_fills=None, process_orders_on_close=None))]
+    fn with_strategy_properties(
+        &self,
+        initial_capital: Option<&Bound<'_, PyAny>>,
+        calc_on_every_tick: Option<&Bound<'_, PyAny>>,
+        calc_on_order_fills: Option<&Bound<'_, PyAny>>,
+        process_orders_on_close: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        fn flag(name: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<bool>> {
+            value
+                .map(|v| {
+                    if !v.is_instance_of::<PyBool>() {
+                        return Err(PyValueError::new_err(format!("{name} must be a bool")));
+                    }
+                    v.extract::<bool>()
+                })
+                .transpose()
+        }
+        let initial_capital = initial_capital
+            .map(|v| {
+                if v.is_instance_of::<PyBool>() {
+                    return Err(PyValueError::new_err("initial_capital must be numeric"));
+                }
+                v.extract::<f64>()
+                    .map_err(|_| PyValueError::new_err("initial_capital must be numeric"))
+            })
+            .transpose()?;
+        let properties = pine_runtime::StrategyProperties {
+            initial_capital,
+            calc_on_every_tick: flag("calc_on_every_tick", calc_on_every_tick)?,
+            calc_on_order_fills: flag("calc_on_order_fills", calc_on_order_fills)?,
+            process_orders_on_close: flag("process_orders_on_close", process_orders_on_close)?,
+        };
+        let hir = self
+            .hir
+            .with_strategy_properties(properties)
+            .map_err(PyValueError::new_err)?;
+        Ok(Self { hir })
+    }
+
     #[pyo3(signature=(bars, input_overrides=None, chart_symbol=None, chart_timeframe=None, request_bars=None, magnifier_bars=None, execution_times=None, session_windows=None))]
     #[allow(clippy::too_many_arguments)]
     fn historical_session(

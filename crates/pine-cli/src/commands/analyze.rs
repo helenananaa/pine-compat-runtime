@@ -33,12 +33,15 @@ pub(crate) fn run_requirements(args: Vec<String>) -> Result<(), String> {
 }
 
 fn requirements_json(args: &[String]) -> Result<String, String> {
-    let options = parse_options(args)?;
+    let options = parse_analysis_options(args, true)?;
     let input = analysis_input_from_paths(&options.path, &options.library_sources)?;
-    let analysis = analyze_input(&input);
-    let Some(program) = analysis.hir.as_ref() else {
+    let mut analysis = analyze_input(&input);
+    let Some(program) = analysis.hir.as_mut() else {
         return Err(analysis_json(input.root(), &analysis));
     };
+    if let Some(properties) = options.strategy_properties {
+        properties.apply_to(program)?;
+    }
     Ok(pine_runtime::host_requirements_json(program))
 }
 
@@ -100,6 +103,7 @@ mod requirements_tests {
 #[derive(Debug)]
 struct AnalyzeOptions {
     path: String,
+    strategy_properties: Option<pine_runtime::StrategyProperties>,
     library_sources: Vec<LibrarySourceSpec>,
     format: AnalyzeFormat,
 }
@@ -111,17 +115,29 @@ enum AnalyzeFormat {
 }
 
 fn parse_options(args: &[String]) -> Result<AnalyzeOptions, String> {
+    parse_analysis_options(args, false)
+}
+
+fn parse_analysis_options(args: &[String], requirements: bool) -> Result<AnalyzeOptions, String> {
     let Some(path) = args.first() else {
         return Err(usage());
     };
     let mut options = AnalyzeOptions {
         path: path.clone(),
+        strategy_properties: None,
         library_sources: Vec::new(),
         format: AnalyzeFormat::Text,
     };
     let mut index = 1;
     while index < args.len() {
         match args[index].as_str() {
+            "--strategy-properties" if requirements => {
+                index += 1;
+                super::load_strategy_properties(
+                    &mut options.strategy_properties,
+                    args.get(index).ok_or_else(usage)?,
+                )?;
+            }
             "--library-source" => {
                 index += 1;
                 let Some(value) = args.get(index) else {

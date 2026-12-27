@@ -4,6 +4,7 @@ import gzip
 import json
 import os
 from pathlib import Path
+from unittest.mock import patch
 import shutil
 import sys
 import tempfile
@@ -50,7 +51,8 @@ FAKE_CLI = textwrap.dedent('''\
 def write_run(root: Path, name: str, rows: list, **metadata) -> Path:
     directory = root / name
     directory.mkdir()
-    base = {"label": name, "cli_version": "fake", "cli_sha256": "0" * 64, "bars_sha256": "b",
+    base = {"label": name, "sources": len(rows), "completed_at": "done",
+            "cli_version": "fake", "cli_sha256": "0" * 64, "bars_sha256": "b",
             "chart_symbol": "S", "chart_timeframe": "1"}
     corpus_diff.write_json(directory / "metadata.json", {**base, **metadata})
     (directory / corpus_diff.RECEIPTS).write_text(
@@ -86,6 +88,67 @@ class HelperTests(unittest.TestCase):
         self.assertIsNone(corpus_diff.first_difference([1.0], [1.0 + 1e-12], tolerance=1e-9))
         self.assertEqual(corpus_diff.first_difference([1.0], [1.0 + 1e-12]), ("$[0]", 1.0, 1.0 + 1e-12))
         self.assertEqual(corpus_diff.first_difference([1e6], [1e6 + 1], tolerance=1e-9), ("$[0]", 1e6, 1e6 + 1))
+        stamp = 1_600_000_000_000
+        self.assertEqual(corpus_diff.first_difference(stamp, stamp + 1, tolerance=1e-9),
+                         ("$", stamp, stamp + 1))
+
+    def test_incomplete_or_changed_inputs_cannot_pass_a_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            before = write_run(root, "before", [passed_row("a")])
+            for name, rows in (("removed", []), ("added", [passed_row("a"), passed_row("b")]),
+                               ("changed", [passed_row("a", file_sha="x")])):
+                after = write_run(root, name, rows)
+                self.assertEqual(corpus_diff.main(["compare", str(before), str(after), "--fail-on-regression"]), 1)
+            for path in (write_run(root, "interrupted", [], completed_at=None),
+                         write_run(root, "truncated", [], sources=1),
+                         write_run(root, "duplicate", [passed_row("a"), passed_row("a")])):
+                with self.assertRaises(ValueError):
+                    corpus_diff.load_run(path)
+
+    def test_retiming_is_explicit_and_checks_the_recorded_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "a.pine"
+            source.write_bytes(b"fixture")
+            digest = corpus_diff.file_digest(source)
+            before, after = [
+                write_run(root, name, [passed_row("a", wall, digest)], sources_dir=str(root),
+                          cli="fake", cli_sha256=digest, bars_sha256=digest)
+                for name, wall in (("before", .1), ("after", 1.0))
+            ]
+            for directory in (before, after):
+                for file in ("fake", "bars.csv"):
+                    shutil.copyfile(source, directory / file)
+            with patch.object(corpus_diff, "best_wall", return_value=.1) as timer:
+                self.assertEqual(len(corpus_diff.compare_runs(before, after)["slowdowns"]), 1)
+                timer.assert_not_called()
+                self.assertFalse(corpus_diff.compare_runs(before, after, recheck_repeats=1)["slowdowns"])
+                self.assertEqual(timer.call_count, 2)
+                for file in (source, before / "fake", before / "bars.csv"):
+                    file.write_bytes(b"different")
+                    report = corpus_diff.compare_runs(before, after, recheck_repeats=1)
+                    self.assertIsNone(report["slowdowns"][0]["recheck"])
+                    file.write_bytes(b"fixture")
+                self.assertEqual(timer.call_count, 2)
+
+    def test_float_noise_does_not_hide_a_new_diagnostic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = []
+            for i, name in enumerate(("before", "after")):
+                obj = {"plots": [1.0 + i * 1e-12], "diagnostics": [{"code": "W_NEW"}] if i else []}
+                row = passed_row("a")
+                row["runtime"].update(sections=corpus_diff.sections(obj),
+                                      diagnostic_codes=["W_NEW"] if i else [])
+                directory = write_run(Path(tmp), name, [row])
+                (directory / "outputs").mkdir()
+                with gzip.open(directory / "outputs/a.json.gz", "wt", encoding="utf-8") as handle:
+                    json.dump(obj, handle)
+                runs.append(directory)
+            report = corpus_diff.compare_runs(*runs)
+            self.assertEqual(report["numeric_only_changes"], [])
+            self.assertEqual(report["output_changes"], [])
+            self.assertEqual(report["diagnostics_only_changes"][0]["diagnostic_codes"]["after"], ["W_NEW"])
 
     def test_compare_flags_inputs_sources_and_slowdowns(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -136,7 +199,7 @@ class EndToEndTests(unittest.TestCase):
             self.assertEqual(json.loads((after / "metadata.json").read_text())["cli_version"],
                              "pine-compat fake-after")
 
-            report = corpus_diff.compare_runs(before, after)
+            report = corpus_diff.compare_runs(before, after, recheck_repeats=3)
             self.assertEqual(report["transitions"], {"runtime_passed -> runtime_rejected_other": 1})
             self.assertEqual(report["regressions"]["runtime_pass_lost"], ["fails"])
             self.assertEqual(report["regressions"]["newly_rejected"], [])
@@ -160,7 +223,7 @@ class EndToEndTests(unittest.TestCase):
                 if row["id"] == "same":
                     row["runtime"]["wall_seconds"] = 5.0
             (inflated / corpus_diff.RECEIPTS).write_text("".join(json.dumps(r) + "\n" for r in rows))
-            noisy = corpus_diff.compare_runs(before, inflated)
+            noisy = corpus_diff.compare_runs(before, inflated, recheck_repeats=3)
             self.assertEqual(noisy["slowdown_candidates"], 1)
             self.assertEqual(noisy["slowdowns"], [])
             self.assertEqual(len(corpus_diff.compare_runs(before, inflated, recheck_repeats=0)["slowdowns"]), 1)

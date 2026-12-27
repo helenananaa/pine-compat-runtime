@@ -79,11 +79,15 @@ def is_number(value) -> bool:
 def first_difference(before, after, path: str = "$", tolerance: float = 0.0):
     """Return (path, before, after) for the first differing leaf, or None.
 
-    Numbers compare by value. Within `tolerance`, relative to the larger
-    magnitude (absolute below 1), two numbers are equal.
+    Integer pairs, including millisecond timestamps, compare exactly. For
+    floating values use relative tolerance (absolute below 1).
     """
     if is_number(before) and is_number(after):
-        if before == after or abs(before - after) <= tolerance * max(1.0, abs(before), abs(after)):
+        if before == after:
+            return None
+        if isinstance(before, int) and isinstance(after, int):
+            return path, before, after
+        if abs(before - after) <= tolerance * max(1.0, abs(before), abs(after)):
             return None
         return path, before, after
     if type(before) is not type(after):
@@ -220,8 +224,8 @@ def command_run(args) -> int:
             if count % 500 == 0 or count == len(sources):
                 print(json.dumps({"completed": count, "total": len(sources),
                                   "elapsed_seconds": round(time.perf_counter() - start, 1)}), flush=True)
-    if file_digest(cli) != cli_sha:
-        raise SystemExit("CLI copy changed during the run")
+    if file_digest(cli) != cli_sha or file_digest(bars) != metadata["bars_sha256"]:
+        raise SystemExit("CLI or bars copy changed during the run")
     metadata["completed_at"] = datetime.now(timezone.utc).isoformat()
     metadata["elapsed_seconds"] = round(time.perf_counter() - start, 1)
     write_json(args.out / "metadata.json", metadata)
@@ -237,7 +241,13 @@ def load_run(directory: Path):
     with (directory / RECEIPTS).open(encoding="utf-8") as handle:
         for line in handle:
             row = json.loads(line)
+            if not row["id"] or Path(row["id"]).name != row["id"] or row["id"] in {".", ".."}:
+                raise ValueError(f"invalid source id in {directory}")
+            if row["id"] in rows:
+                raise ValueError(f"duplicate receipt in {directory}: {row['id']}")
             rows[row["id"]] = row
+    if metadata.get("sources") != len(rows) or not metadata.get("completed_at"):
+        raise ValueError(f"incomplete run: {directory}")
     return metadata, rows
 
 
@@ -263,30 +273,41 @@ def best_wall(cli: Path, arguments: list, repeats: int, timeout: float):
     walls = []
     for _ in range(repeats):
         result, _, _ = invoke(cli, arguments, timeout)
+        if result["tool_status"] != "completed" or result["exit_code"] != 0:
+            return None
         walls.append(result["wall_seconds"])
     return min(walls)
 
 
-def recheck(source: Path, runs, repeats: int) -> dict | None:
+def recheck(source: Path, source_sha: str, runs, repeats: int) -> dict | None:
     """Time one source sequentially with each run's own CLI and bars."""
     timings = {}
+    if not source.is_file() or file_digest(source) != source_sha:
+        return None
     for side, directory, metadata in runs:
         cli = directory / metadata.get("cli", "")
-        if not source.is_file() or not cli.is_file():
+        bars = directory / "bars.csv"
+        if (not cli.is_file() or cli.resolve().parent != directory.resolve()
+                or file_digest(cli) != metadata["cli_sha256"]
+                or not bars.is_file() or file_digest(bars) != metadata["bars_sha256"]):
             return None
         arguments = ["run", str(source), "--bars", str(directory / "bars.csv"),
                      "--chart-symbol", metadata["chart_symbol"], "--chart-timeframe", metadata["chart_timeframe"]]
         timeout = 4 * metadata.get("runtime_timeout_seconds", 8)
-        timings[f"{side}_seconds"] = best_wall(cli, arguments, repeats, timeout)
+        wall = best_wall(cli, arguments, repeats, timeout)
+        if wall is None:
+            return None
+        timings[f"{side}_seconds"] = wall
     return {"repeats": repeats, **timings}
 
 
 def compare_runs(before_dir: Path, after_dir: Path, *, ignore=(), tolerance=1e-9, details=None,
-                 slow_ratio=2.0, slow_min_seconds=0.25, recheck_repeats=3) -> dict:
+                 slow_ratio=2.0, slow_min_seconds=0.25, recheck_repeats=0) -> dict:
     before_meta, before = load_run(before_dir)
     after_meta, after = load_run(after_dir)
     ignored = frozenset(ignore)
-    mismatched = [k for k in ("bars_sha256", "chart_symbol", "chart_timeframe")
+    mismatched = [k for k in ("bars_sha256", "chart_symbol", "chart_timeframe",
+                              "analysis_timeout_seconds", "runtime_timeout_seconds")
                   if before_meta.get(k) != after_meta.get(k)]
     changed_sources = sorted(i for i in set(before) & set(after)
                              if before[i]["file_sha256"] != after[i]["file_sha256"])
@@ -336,15 +357,20 @@ def compare_runs(before_dir: Path, after_dir: Path, *, ignore=(), tolerance=1e-9
                                              "after": clip(found[2])}
                 break
         else:
-            numeric_only.append(entry)
-    numeric_ids = {entry["id"] for entry in numeric_only}
-    output_changes = [entry for entry in output_changes if entry["id"] not in numeric_ids]
+            if DIAGNOSTIC_SECTIONS.intersection(entry["sections"]):
+                entry["diagnostic_codes"] = {"before": before[entry["id"]]["runtime"].get("diagnostic_codes", []),
+                                             "after": after[entry["id"]]["runtime"].get("diagnostic_codes", [])}
+                diagnostics_only.append(entry)
+            else:
+                numeric_only.append(entry)
+    classified = {entry["id"] for entry in numeric_only + diagnostics_only}
+    output_changes = [entry for entry in output_changes if entry["id"] not in classified]
     candidates, slowdowns = slowdowns, []
     runs = (("before", before_dir, before_meta), ("after", after_dir, after_meta))
     for entry in candidates:
         if recheck_repeats > 0:
-            source = Path(after_meta.get("sources_dir", "")) / after[entry["id"]].get("file", "")
-            entry["recheck"] = recheck(source, runs, recheck_repeats)
+            source = Path(after_meta.get("sources_dir", "")) / (entry["id"] + ".pine")
+            entry["recheck"] = recheck(source, after[entry["id"]]["file_sha256"], runs, recheck_repeats)
             timed = entry["recheck"]
             if timed and not (timed["after_seconds"] > timed["before_seconds"] * slow_ratio
                               and timed["after_seconds"] - timed["before_seconds"] >= slow_min_seconds):
@@ -394,6 +420,9 @@ def markdown(report: dict, limit: int = 100) -> str:
              f"{', '.join(report['ignored_sections']) or 'none'}; float tolerance: {report['float_tolerance']}"]
     if report["configuration_mismatches"]:
         lines.append(f"- **Configuration differs:** {', '.join(report['configuration_mismatches'])}")
+    for key in ("only_before", "only_after"):
+        if report["sources"][key]:
+            lines.append(f"- {key}: {len(report['sources'][key])}")
     lines += ["", "| Status | Before | After |", "| --- | ---: | ---: |"]
     for status in sorted(set(before["status_counts"]) | set(after["status_counts"])):
         lines.append(f"| {status} | {before['status_counts'].get(status, 0)} | {after['status_counts'].get(status, 0)} |")
@@ -423,8 +452,8 @@ def markdown(report: dict, limit: int = 100) -> str:
     rule = report["slowdown_rule"]
     lines += ["", f"## Slowdowns: {len(report['slowdowns'])}", "",
               f"{report['slowdown_candidates']} candidates were slower by {rule['ratio']}x and "
-              f"{rule['min_seconds']}s in the runs; each was retimed {rule['recheck_repeats']} times "
-              "sequentially with both saved CLIs (best time shown).", ""]
+              f"{rule['min_seconds']}s in the runs. Sequential timing repeats requested per CLI: "
+              f"{rule['recheck_repeats']} (best time shown when available).", ""]
     for entry in report["slowdowns"][:20]:
         timed = entry.get("recheck") or {}
         old_time = timed.get("before_seconds", entry["before_seconds"])
@@ -444,12 +473,14 @@ def command_compare(args) -> int:
         args.markdown.write_text(markdown(report), encoding="utf-8")
     regressions = {k: len(v) for k, v in report["regressions"].items()}
     print(json.dumps({"transitions": report["transitions"], "regressions": regressions,
+                      "sources": {k: len(v) if isinstance(v, list) else v for k, v in report["sources"].items()},
                       "output_changes": len(report["output_changes"]),
                       "numeric_only_changes": len(report["numeric_only_changes"]),
                       "diagnostics_only_changes": len(report["diagnostics_only_changes"]),
                       "slowdowns": len(report["slowdowns"]),
                       "configuration_mismatches": report["configuration_mismatches"]}, ensure_ascii=False))
-    failed = any(regressions.values()) or report["configuration_mismatches"]
+    source_changes = any(report["sources"][k] for k in ("only_before", "only_after", "changed_content"))
+    failed = any(regressions.values()) or report["configuration_mismatches"] or source_changes
     return 1 if args.fail_on_regression and failed else 0
 
 
@@ -483,8 +514,8 @@ def parser() -> argparse.ArgumentParser:
                          help="locate the first difference for at most N changed sources (default all)")
     compare.add_argument("--slow-ratio", type=float, default=2.0)
     compare.add_argument("--slow-min-seconds", type=float, default=0.25)
-    compare.add_argument("--recheck", type=int, default=3,
-                         help="retime slowdown candidates sequentially N times with both saved CLIs (0 disables)")
+    compare.add_argument("--recheck", type=int, default=0,
+                         help="execute both saved CLIs N times per slowdown candidate (trusted runs only, default off)")
     compare.add_argument("--fail-on-regression", action="store_true",
                          help="exit 1 on newly rejected sources, lost passes, new tool failures or mismatched inputs")
     compare.set_defaults(handler=command_compare)

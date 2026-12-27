@@ -87,10 +87,13 @@ each executed script. `compare` reports status transitions, regressions (newly
 rejected sources, lost passes, new timeouts or invalid output), output changes
 with the first differing JSON path, and diagnostics-only changes. Numeric
 changes within a relative `--float-tolerance` (default `1e-9`) are counted
-separately rather than hidden; pass `0` to compare exactly. Parallel run
-timings are noisy, so each slowdown candidate is retimed sequentially with both
-saved CLIs before it is reported; run `compare` on the machine that holds the
-runs and the corpus. Pass `--ignore strategy.diagnostics` to leave broker
+separately. Integer pairs such as timestamps always compare exactly. Pass
+`--float-tolerance 0` for an exact check. The regression gate also rejects
+missing, added or edited sources and incomplete runs. Parallel timings are
+noisy. For trusted local runs, `compare --recheck 3` executes both saved CLIs
+sequentially to verify slowdown candidates against the original inputs.
+By default comparison only reads the saved results. Pass
+`--ignore strategy.diagnostics` to leave broker
 diagnostics out of the output comparison. A changed output is not necessarily
 a regression: explain each one in the pull request. A run is a default-input
 smoke workload over the supplied bars, not evidence of Pine equivalence.

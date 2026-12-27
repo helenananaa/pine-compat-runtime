@@ -9,6 +9,9 @@ impl RealtimeRuntime<'_> {
     ///
     /// Supply one execution time per input row, or none. Set `opening_update`
     /// to false when the first observed tick arrived after the bar opened.
+    /// In this case the broker settles carried orders over the initial
+    /// OHLC range before the first script execution. A subsequent forming
+    /// observation never reuses that range.
     /// The whole load is one revision. On failure the session is unchanged.
     pub fn seed_open(
         &mut self,
@@ -96,7 +99,16 @@ impl RealtimeRuntime<'_> {
         }
         .try_for_each(std::convert::identity)?;
         candidate.chart_execution_times = history_times.map(Vec::from);
-        candidate.update_with_context_without_output(first, context)?;
+        let prices = if first.kind == BarUpdateKind::Forming
+            && context.opening_update == Some(false)
+            && !candidate.request_environment().has_standard_ohlc_provider()
+        {
+            RealtimePrices::ElapsedAtAttach
+        } else {
+            RealtimePrices::Observed
+        };
+        candidate.update_inner(first, context, prices)?;
+        candidate.finish_snapshot_update();
         *self = candidate;
         Ok(())
     }

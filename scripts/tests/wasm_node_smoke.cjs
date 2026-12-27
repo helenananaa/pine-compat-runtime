@@ -378,6 +378,40 @@ program.free();
   consumer.free(); state.free(); rt.free(); compiled.free();
 }
 
+// A carried market entry buys at the elapsed open. Its immediate close
+// settles at the observed price. Pine sees the settlement on the next tick.
+{
+  const code = `//@version=6
+strategy("Attach")
+varip int passes = 0
+if barstate.islastconfirmedhistory
+    strategy.entry("A", strategy.long, qty=1)
+if barstate.isrealtime
+    passes += 1
+    if passes == 1
+        strategy.close("A", immediately=true)
+plot(passes)
+plot(strategy.position_size)
+plot(strategy.closedtrades)`;
+  const base = pine.compileScript(code);
+  const program = base.withStrategyProperties('{"calcOnEveryTick":true,"calcOnOrderFills":true}');
+  const rt = program.realtimeSession();
+  const csv = 'time,open,high,low,close,volume\n0,100,100,100,100,1\n1,100,120,94,106,1\n';
+  const first = JSON.parse(rt.seedOpen(csv, '{"openingUpdate":false}'));
+  assert.deepEqual(first.plots.map(p => p.values.at(-1)), [1,1,0]);
+  assert.equal(first.strategy.trades[0].entryPrice, 100);
+  assert.equal(first.strategy.trades[0].exitPrice, 106);
+  const replica = rt.replica();
+  const tick = JSON.stringify({time:1, open:100, high:120, low:94, close:106, volume:1});
+  replica.apply(rt.applyForming(tick));
+  assert.equal(replica.result(), rt.result());
+  assert.deepEqual(JSON.parse(rt.result()).plots.map(p => p.values.at(-1)), [2,0,1]);
+  replica.apply(rt.applyConfirmed(tick));
+  assert.equal(replica.result(), rt.result());
+  assert.deepEqual(JSON.parse(rt.result()).plots.map(p => p.values.at(-1)), [3,0,1]);
+  replica.free(); rt.free(); program.free(); base.free();
+}
+
 // Execution timestamps supplied with state-only seed remain the replay clock.
 {
   const compiled = pine.compileScript('//@version=6\nindicator("state seed clock")\nplot(timenow)\nplot(timenow-time)\n');

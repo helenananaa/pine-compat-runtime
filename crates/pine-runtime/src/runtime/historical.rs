@@ -1061,12 +1061,13 @@ impl<'a> HistoricalRuntime<'a> {
                         }
                     } else {
                         let filled = self.run_strategy_script_pass()?;
-                        // An immediate close placed by the regular historical closing
-                        // pass fills now, but does not introduce another script pass.
-                        // Intrabar fill callbacks and realtime observations keep their
-                        // own recalculation paths.
-                        if update_kind != BarUpdateKind::Historical {
-                            self.recalculate_after_fill(filled, broker_bar.close)?;
+                        // An immediate close settles after this pass. Its
+                        // account changes are visible on the next observation.
+                        if filled
+                            && update_kind != BarUpdateKind::Historical
+                            && self.program.strategy_settings.calc_on_order_fills
+                        {
+                            self.strategy_scheduler.pending_fill_calculation = true;
                         }
                     }
                 }
@@ -1075,7 +1076,7 @@ impl<'a> HistoricalRuntime<'a> {
             }
 
             if self.external_execution.is_none() {
-                self.run_post_script_strategy_phases(bar_index, broker_bar)?;
+                self.run_post_script_strategy_phases(bar_index, broker_bar);
             }
         }
         self.commit_bar_evaluation(bar)
@@ -1288,13 +1289,22 @@ impl<'a> HistoricalRuntime<'a> {
         mut filled: bool,
         mark: f64,
     ) -> Result<(), RuntimeError> {
-        if !self.program.strategy_settings.calc_on_order_fills {
+        if !self.program.strategy_settings.calc_on_order_fills
+            || self.strategy_scheduler.realtime_prices
+                == super::strategy_scheduler::RealtimePrices::ElapsedAtAttach
+        {
             return Ok(());
         }
         let previous = self.strategy_fill_mark.replace(mark);
         let result = (|| {
             while filled {
                 filled = self.run_strategy_script_pass()?;
+                if self.current_bar_update_kind != BarUpdateKind::Historical {
+                    // An immediate order from a fill callback is not a
+                    // second feed update. Preserve it for the next one.
+                    self.strategy_scheduler.pending_fill_calculation = filled;
+                    break;
+                }
             }
             Ok(())
         })();

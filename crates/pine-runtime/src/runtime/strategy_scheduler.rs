@@ -54,13 +54,25 @@ pub(crate) struct StrategyPathTraceEntry {
     pub mark: f64,
 }
 
+/// Which prices the host has supplied before this chart execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum RealtimePrices {
+    #[default]
+    Observed,
+    /// Offline simulation after the opening tick has already run.
+    InferredAfterOpen,
+    /// Chart loaded during an open bar. Only carried orders existed earlier.
+    ElapsedAtAttach,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StrategySchedulerState {
     pub(crate) identity: StrategyExecutionIdentity,
     pub(crate) path_cursor: Option<StrategyPathCursor>,
     last_host_bar: Option<Bar>,
     last_realtime_observation: Option<Bar>,
-    pub(super) infer_forming_path: bool,
+    pub(super) realtime_prices: RealtimePrices,
+    pub(super) pending_fill_calculation: bool,
     max_recalculation_passes: u32,
     script_passes: usize,
     recalculation_passes: usize,
@@ -93,7 +105,8 @@ impl StrategySchedulerState {
             path_cursor: None,
             last_host_bar: None,
             last_realtime_observation: None,
-            infer_forming_path: false,
+            realtime_prices: RealtimePrices::Observed,
+            pending_fill_calculation: false,
             max_recalculation_passes,
             script_passes: 0,
             recalculation_passes: 0,
@@ -355,24 +368,37 @@ impl HistoricalRuntime<'_> {
     fn run_realtime_broker_tick(&mut self, bar_index: usize, bar: Bar) -> Result<(), RuntimeError> {
         let timeframe_seconds =
             crate::builtins::time::timeframe_seconds(crate::DEFAULT_CHART_TIMEFRAME).unwrap_or(0);
+        let prices = self.strategy_scheduler.realtime_prices;
+        let attached = prices == RealtimePrices::ElapsedAtAttach;
+        let initial_mark = if attached { bar.open } else { bar.close };
         self.strategy_broker.reset_risk_windows(
             bar_index,
             bar.time,
             timeframe_seconds,
-            self.strategy_broker.equity_value(bar.close),
-            bar.close,
+            self.strategy_broker.equity_value(initial_mark),
+            initial_mark,
             self.session_windows.ids_for(bar_index),
         );
-        if std::mem::take(&mut self.strategy_scheduler.infer_forming_path) {
-            // The opening update consumed the gap and opening market orders.
-            // Walk only this bar's legs. Do not submit the open a second time.
+        if prices != RealtimePrices::Observed {
             let host = super::strategy_path::standard_host_bar(bar_index, bar);
-            // The opening script can have placed orders even when it
-            // does not request a recalculation on fills.
             self.strategy_broker.allow_same_bar_price_fills(true);
-            let walked = self.walk_one_host_bar(bar_index, bar.time, &host, 0..0);
-            self.strategy_broker
-                .allow_same_bar_price_fills(self.program.strategy_settings.calc_on_order_fills);
+            let walked = if attached {
+                // Settle the history's resting orders before the first
+                // live execution. No Pine pass observed the earlier range.
+                self.strategy_broker
+                    .fill_pending_market_closes(bar_index, bar.time, bar.open);
+                self.strategy_broker
+                    .fill_pending_market_entries(bar_index, bar.time, bar.open);
+                self.walk_host_sequence(bar_index, bar.time, &[host], 0..0, false)
+            } else {
+                // An offline preview has already consumed the opening gap.
+                self.walk_one_host_bar(bar_index, bar.time, &host, 0..0)
+            };
+            self.strategy_scheduler.realtime_prices = RealtimePrices::Observed;
+            self.strategy_broker.allow_same_bar_price_fills(
+                self.program.strategy_settings.calc_on_order_fills
+                    || self.program.strategy_settings.calc_on_every_history_tick,
+            );
             walked?;
             self.strategy_scheduler.clear_path_cursor();
             self.strategy_scheduler.last_host_bar = Some(bar);
@@ -405,7 +431,9 @@ impl HistoricalRuntime<'_> {
             low: bar.close,
             ..bar
         });
-        self.recalculate_after_fill(filled, bar.close)
+        // Several fills and the ordinary tick share a single script pass.
+        let pending = std::mem::take(&mut self.strategy_scheduler.pending_fill_calculation);
+        self.recalculate_after_fill(filled || pending, bar.close)
     }
 
     pub(crate) fn run_pre_script_strategy_phases(
@@ -419,6 +447,7 @@ impl HistoricalRuntime<'_> {
         if self.current_bar_update_kind != crate::BarUpdateKind::Historical {
             return self.run_realtime_broker_tick(bar_index, bar);
         }
+        self.strategy_scheduler.pending_fill_calculation = false;
         let sequence = magnifier_host_sequence(
             bar_index,
             bar,
@@ -927,13 +956,9 @@ impl HistoricalRuntime<'_> {
         }
     }
 
-    pub(crate) fn run_post_script_strategy_phases(
-        &mut self,
-        bar_index: usize,
-        bar: Bar,
-    ) -> Result<(), RuntimeError> {
+    pub(crate) fn run_post_script_strategy_phases(&mut self, bar_index: usize, bar: Bar) {
         if self.program.script_mode != ScriptMode::Strategy {
-            return Ok(());
+            return;
         }
         if self.program.strategy_settings.process_orders_on_close
             && self.current_bar_update_kind != crate::BarUpdateKind::Forming
@@ -948,10 +973,9 @@ impl HistoricalRuntime<'_> {
                     self.strategy_broker
                         .flatten_if_risk_blocked(bar_index, bar.time, bar.close);
                 }
-                // The regular historical close is the final script execution.
-                // Settle its orders without issuing another pass on the same close.
-                if !historical {
-                    self.recalculate_after_fill(filled, bar.close)?;
+                // Settlement after the closing script is not another tick.
+                if !historical && filled && self.program.strategy_settings.calc_on_order_fills {
+                    self.strategy_scheduler.pending_fill_calculation = true;
                 }
             }
         }
@@ -964,7 +988,6 @@ impl HistoricalRuntime<'_> {
             .evaluate_risk_equity_stops(bar_index, bar.time, bar.close);
         self.trace_strategy_phase(StrategyBarPhase::Equity);
         self.strategy_broker.record_equity(bar_index, bar.close);
-        Ok(())
     }
 
     pub(crate) fn trace_strategy_phase(&mut self, phase: StrategyBarPhase) {

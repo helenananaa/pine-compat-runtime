@@ -54,3 +54,35 @@ def test_open_seed_state_failure_leaves_a_fresh_session():
     assert session.seed_open_state([bar(0, 10)], execution_times=[20]) is None
     assert session.confirmed_bars == 0
     assert session.result()["plots"][3]["values"] == [1]
+
+
+def test_attached_strategy_prices_and_script_state_across_immediate_close():
+    code = """//@version=6
+strategy("Attach")
+varip int passes = 0
+if barstate.islastconfirmedhistory
+    strategy.entry("A", strategy.long, qty=1)
+if barstate.isrealtime
+    passes += 1
+    if passes == 1
+        strategy.close("A", immediately=true)
+plot(passes)
+plot(strategy.position_size)
+plot(strategy.closedtrades)
+"""
+    compiled = pine_compat.compile_script(code).with_strategy_properties(
+        calc_on_every_tick=True, calc_on_order_fills=True
+    )
+    live = compiled.realtime_session()
+    tick = dict(bar(1, 100), high=120, low=94, close=106)
+    first = live.seed_open([bar(0, 100), tick], opening_update=False)
+    assert [p["values"][-1] for p in first["plots"]] == [1, 1, 0]
+    trade, = first["strategy"]["trades"]
+    assert (trade["entryPrice"], trade["exitPrice"]) == (100, 106)
+    assert live.confirmed_result()["strategy"]["trades"] == []
+    replica = live.replica()
+    for change, passes in [(live.apply_forming, 2), (live.apply_confirmed, 3)]:
+        replica.apply(change(tick))
+        assert replica.result() == live.result()
+        assert [p["values"][-1] for p in live.result()["plots"]] == [passes, 0, 1]
+    assert live.confirmed_result()["strategy"]["trades"] == [trade]

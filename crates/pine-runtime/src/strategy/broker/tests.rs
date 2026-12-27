@@ -2801,6 +2801,7 @@ fn pending_market_entry_records_internal_order_without_public_fill() {
         Some(PendingEntry {
             id: "L".to_owned(),
             key: InternalOrderKey(0),
+            stop_sequence: 0,
             origin: StrategyCommandOrigin::Entry,
             direction: PendingEntryDirection::Long,
             kind: PendingEntryKind::Market,
@@ -2834,6 +2835,7 @@ fn pending_market_entry_replaces_same_id_without_public_fill() {
         Some(PendingEntry {
             id: "L".to_owned(),
             key: InternalOrderKey(0),
+            stop_sequence: 0,
             origin: StrategyCommandOrigin::Entry,
             direction: PendingEntryDirection::Long,
             kind: PendingEntryKind::Market,

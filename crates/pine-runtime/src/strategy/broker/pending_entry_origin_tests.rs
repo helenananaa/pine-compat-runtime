@@ -116,6 +116,7 @@ fn pending_entry_equality_includes_origin_and_key() {
     let left = PendingEntry {
         id: "L".to_owned(),
         key: InternalOrderKey(0),
+        stop_sequence: 0,
         origin: StrategyCommandOrigin::Entry,
         direction: PendingEntryDirection::Long,
         kind: PendingEntryKind::Market,

@@ -606,7 +606,11 @@ fn entry_fill_candidate(
         path_leg,
         crossing_price,
         fill_price_or_mark: fill_price,
-        creation_sequence: pending.key.0,
+        creation_sequence: if matches!(pending.kind, PendingEntryKind::Stop { .. }) {
+            pending.stop_sequence
+        } else {
+            pending.key.0
+        },
         stable_order_key: pending.key,
         observed_generation: generation,
         origin: pending.origin,

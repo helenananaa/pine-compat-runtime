@@ -191,12 +191,26 @@ impl BrokerState {
         else {
             return;
         };
+        // A repriced protective stop on a single open trade also needs
+        // its own queue sequence when it ties a reversal. Reuse the lot
+        // book so unchanged renewals keep that priority.
+        let repriced_stop = matches!(trigger, PendingExitTrigger::Stop(_))
+            && self
+                .order_book
+                .exits()
+                .find_by_identity(&id, &from_entry)
+                .is_some_and(|old| {
+                    matches!(old.quantity, PendingExitQuantity::FullLot { .. })
+                        || (matches!(old.trigger, PendingExitTrigger::Stop(_))
+                            && old.trigger != trigger)
+                });
+        let multiple_lots = self.pyramiding_limit > 1
+            || self.trade_ledger.open_count() > 1
+            || self.has_pending_generic_order(&from_entry);
         let by_lot = open_entry_position_size > 0.
-            && (self.pyramiding_limit > 1
-                || self.trade_ledger.open_count() > 1
-                || self.has_pending_generic_order(&from_entry))
+            && (repriced_stop || multiple_lots)
             && self.use_full_lot_exits(&id, &from_entry, &trigger, &quantity)
-            && self.needs_independent_exits(&id, &from_entry);
+            && (repriced_stop || self.needs_independent_exits(&id, &from_entry));
         if !by_lot
             && self
                 .order_book

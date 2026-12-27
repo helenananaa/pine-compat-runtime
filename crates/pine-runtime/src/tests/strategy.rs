@@ -12614,6 +12614,62 @@ if bar_index == 1
 }
 
 #[test]
+fn repricing_stops_changes_crossing_priority_while_renewing_them_preserves_it() {
+    for (first_entry, prior_price, wins) in [
+        (true, 12, false),
+        (false, 12, true),
+        (true, 11, true),
+        (false, 11, false),
+    ] {
+        let pair = |entry_first: bool, price| {
+            let entry = format!(r#"strategy.entry("R",strategy.long,qty=1,stop={price})"#);
+            let exit = format!(r#"strategy.exit("X","S",stop={price})"#);
+            if entry_first {
+                format!("{entry}\n    {exit}")
+            } else {
+                format!("{exit}\n    {entry}")
+            }
+        };
+        let s = run_fill_path_fixture(
+            "stop-priority.pine",
+            &format!(
+                r#"//@version=5
+strategy("stop priority")
+if bar_index==0
+    strategy.entry("S",strategy.short,qty=1)
+if bar_index==1
+    {}
+if bar_index==2
+    {}
+if bar_index==3
+    strategy.close_all()
+"#,
+                pair(first_entry, prior_price),
+                pair(!first_entry, 11)
+            ),
+            &[
+                bar(10.),
+                bar(10.),
+                bar(10.),
+                bar_ohlc(10., 11.5, 9.5, 11.),
+                bar(11.),
+            ],
+        );
+        // Both paths finish long two units, but only an entry-first
+        // crossing creates a second trade under the triggered exit ID.
+        assert_eq!(s.trades[0].exit_id, if wins { "R" } else { "X" });
+        assert_eq!(s.trades[1].id, "R");
+        if wins {
+            assert_eq!(s.trades[1].qty, 1.);
+            assert_eq!(s.trades[2].id, "X");
+        } else {
+            assert_eq!(s.trades[1].qty, 2.);
+            assert_eq!(s.trades.len(), 2);
+        }
+    }
+}
+
+#[test]
 fn a_reversal_does_not_grow_when_a_new_trade_opens_after_the_close() {
     let s = run_fill_path_fixture(
         "reversal-reentry.pine",

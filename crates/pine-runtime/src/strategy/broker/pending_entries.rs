@@ -29,6 +29,9 @@ pub(super) enum PendingEntryKind {
 pub(super) struct PendingEntry {
     pub(super) id: String,
     pub(super) key: InternalOrderKey,
+    // Price amendments lose stop queue priority without changing the
+    // order identity used for cancellation, attachments and OCA.
+    pub(super) stop_sequence: u64,
     pub(super) origin: StrategyCommandOrigin,
     pub(super) direction: PendingEntryDirection,
     pub(super) kind: PendingEntryKind,
@@ -1042,18 +1045,27 @@ impl PendingEntryBook {
         }) {
             self.entries.retain(|existing| existing.id != placement.id);
         }
-        let key = if let Some(existing) = self
+        let (key, stop_sequence) = if let Some(existing) = self
             .entries
             .iter()
             .find(|existing| existing.id == placement.id)
         {
-            existing.key
+            let seq = if matches!(placement.kind, PendingEntryKind::Stop { .. })
+                && placement.kind != existing.kind
+            {
+                allocate().0
+            } else {
+                existing.stop_sequence
+            };
+            (existing.key, seq)
         } else {
-            allocate()
+            let key = allocate();
+            (key, key.0)
         };
         let pending_entry = PendingEntry {
             id: placement.id,
             key,
+            stop_sequence,
             origin: placement.origin,
             direction: placement.direction,
             kind: placement.kind,

@@ -304,6 +304,7 @@ dependencies = [
  "pine-runtime",
  "pine-sema",
  "pine-syntax",
+ "serde",
  "serde_json",
 ]
 

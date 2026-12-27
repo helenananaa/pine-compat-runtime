@@ -2,6 +2,7 @@ use pine_ir::HirProgram;
 
 mod request_feed;
 mod resource_limits;
+mod seed_open;
 mod time_protocol;
 mod without_output;
 pub use request_feed::{REALTIME_REQUEST_FEED_SCHEMA_VERSION, RequestFeedUpdate};
@@ -31,8 +32,15 @@ impl<'a> RealtimeRuntime<'a> {
         program: &'a HirProgram,
         request_environment: RequestEnvironment,
     ) -> Self {
+        Self::from_confirmed(HistoricalRuntime::with_request_environment(
+            program,
+            request_environment,
+        ))
+    }
+
+    fn from_confirmed(confirmed: HistoricalRuntime<'a>) -> Self {
         Self {
-            confirmed: HistoricalRuntime::with_request_environment(program, request_environment),
+            confirmed,
             forming: None,
             revision: 0,
             cursor: OutputCursor::default(),
@@ -50,21 +58,13 @@ impl<'a> RealtimeRuntime<'a> {
         request_environment: RequestEnvironment,
         input_overrides: InputOverrides,
     ) -> Self {
-        Self {
-            confirmed: HistoricalRuntime::with_request_environment_and_input_overrides(
+        Self::from_confirmed(
+            HistoricalRuntime::with_request_environment_and_input_overrides(
                 program,
                 request_environment,
                 input_overrides,
             ),
-            forming: None,
-            revision: 0,
-            cursor: OutputCursor::default(),
-            last_changes: None,
-            output_retention: OutputRetention::unlimited(),
-            live_chart: None,
-            chart_bars: Vec::new(),
-            chart_execution_times: None,
-        }
+        )
     }
 
     #[must_use]
@@ -922,21 +922,12 @@ impl RealtimeRuntime<'static> {
         request_environment: RequestEnvironment,
         input_overrides: InputOverrides,
     ) -> Self {
-        Self {
-            confirmed:
-                HistoricalRuntime::from_prepared_with_request_environment_and_input_overrides(
-                    program,
-                    request_environment,
-                    input_overrides,
-                ),
-            forming: None,
-            revision: 0,
-            cursor: OutputCursor::default(),
-            last_changes: None,
-            output_retention: OutputRetention::unlimited(),
-            live_chart: None,
-            chart_bars: Vec::new(),
-            chart_execution_times: None,
-        }
+        Self::from_confirmed(
+            HistoricalRuntime::from_prepared_with_request_environment_and_input_overrides(
+                program,
+                request_environment,
+                input_overrides,
+            ),
+        )
     }
 }

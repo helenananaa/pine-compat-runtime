@@ -122,7 +122,7 @@ fn parse_session_windows(value: Option<&Value>) -> Result<Option<SessionWindowIn
     session_window_input_from_json(&json).map(Some)
 }
 
-fn parse_execution_times(value: Option<&Value>) -> Result<Option<Vec<i64>>, String> {
+pub(crate) fn parse_execution_times(value: Option<&Value>) -> Result<Option<Vec<i64>>, String> {
     let Some(value) = value else {
         return Ok(None);
     };

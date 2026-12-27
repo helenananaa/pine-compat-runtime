@@ -123,6 +123,42 @@ impl WasmRealtimeSession {
         Ok(())
     }
 
+    fn seed_open_internal(
+        &mut self,
+        bars_csv: &str,
+        options_json: Option<&str>,
+    ) -> Result<(), String> {
+        if self.seeded {
+            return Err("realtime session history has already been seeded".to_owned());
+        }
+        let value: Value = serde_json::from_str(options_json.unwrap_or("{}"))
+            .map_err(|err| format!("open seed options must be a JSON object: {err}"))?;
+        let options = value
+            .as_object()
+            .ok_or_else(|| "open seed options must be a JSON object".to_owned())?;
+        if let Some(field) = options
+            .keys()
+            .find(|key| !matches!(key.as_str(), "executionTimes" | "openingUpdate"))
+        {
+            return Err(format!("open seed options have unknown field `{field}`"));
+        }
+        let times = crate::request_bars::parse_execution_times(options.get("executionTimes"))?;
+        let opening = options
+            .get("openingUpdate")
+            .map(|v| {
+                v.as_bool()
+                    .ok_or_else(|| "openingUpdate must be a bool".to_owned())
+            })
+            .transpose()?
+            .unwrap_or(true);
+        let bars = parse_bars_csv(bars_csv)?;
+        self.runtime
+            .seed_open_without_output(&bars, times.as_deref(), opening)
+            .map_err(|err| err.message)?;
+        self.seeded = true;
+        Ok(())
+    }
+
     pub(crate) fn replay_internal(
         &mut self,
         bars_csv: &str,
@@ -306,6 +342,31 @@ impl WasmRealtimeSession {
     #[wasm_bindgen(js_name = seedState)]
     pub fn seed_state(&mut self, bars_csv: &str) -> Result<(), JsValue> {
         self.seed_state_internal(bars_csv, None)
+            .map_err(|err| JsValue::from_str(&err))
+    }
+
+    /// Load history and one forming row. Optional JSON fields are
+    /// executionTimes (one per row) and openingUpdate (default true).
+    #[wasm_bindgen(js_name = seedOpen)]
+    pub fn seed_open(
+        &mut self,
+        bars_csv: &str,
+        options_json: Option<String>,
+    ) -> Result<String, JsValue> {
+        self.seed_open_state(bars_csv, options_json)?;
+        Ok(crate::snapshot::result_view_snapshot_json(
+            &self.runtime.result_view(),
+        ))
+    }
+
+    /// Like seedOpen without constructing a snapshot.
+    #[wasm_bindgen(js_name = seedOpenState)]
+    pub fn seed_open_state(
+        &mut self,
+        bars_csv: &str,
+        options_json: Option<String>,
+    ) -> Result<(), JsValue> {
+        self.seed_open_internal(bars_csv, options_json.as_deref())
             .map_err(|err| JsValue::from_str(&err))
     }
 

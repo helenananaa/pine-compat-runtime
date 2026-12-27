@@ -330,6 +330,33 @@ program.free();
   consumer.free(); stateOnly.free(); ordinary.free(); compiled.free();
 }
 
+// An open chart has one more visible row than its confirmed history.
+{
+  const code = '//@version=6\nindicator("open")\nplot(last_bar_index)\nplot(barstate.islast ? 1 : 0)\nplot(barstate.islastconfirmedhistory ? 1 : 0)\nplot(barstate.isnew ? 1 : 0)\nplot(timenow)';
+  const compiled = pine.compileScript(code);
+  const rt = compiled.realtimeSession();
+  const state = compiled.realtimeSession();
+  assert.throws(() => rt.seedOpen(bars, '{"openingUpdate":0}'), /must be a bool/);
+  assert.throws(() => rt.seedOpen(bars, '{"executionTimes":[1]}'), /timestamp count/);
+  assert.throws(() => rt.seedOpen(bars, '{"unknown":42}'), /unknown field/);
+  assert.throws(() => rt.seedOpen(bars), /execution timestamp/);
+  assert.equal(rt.isSeeded, false);
+  const options = '{"executionTimes":[10,20,30],"openingUpdate":false}';
+  const initial = rt.seedOpen(bars, options);
+  assert.equal(state.seedOpenState(bars, options), undefined);
+  assert.equal(state.result(), initial);
+  assert.equal(rt.confirmedBars, 2);
+  assert.deepEqual(JSON.parse(initial).plots.map(p => p.values),
+    [[2,2,2],[0,0,1],[0,1,0],[1,1,0],[10,20,30]]);
+  assert.throws(() => rt.seedState(bars), /already been seeded/);
+  const consumer = state.replica();
+  const closing = JSON.stringify({time:2,open:3,high:4,low:3,close:4,volume:2});
+  consumer.apply(state.applyConfirmedWithContext(closing, '{"executionTime":40}'));
+  assert.equal(consumer.result(), state.result());
+  assert.deepEqual(JSON.parse(state.result()).plots[4].values, [10,20,40]);
+  consumer.free(); state.free(); rt.free(); compiled.free();
+}
+
 // Execution timestamps supplied with state-only seed remain the replay clock.
 {
   const compiled = pine.compileScript('//@version=6\nindicator("state seed clock")\nplot(timenow)\nplot(timenow-time)\n');

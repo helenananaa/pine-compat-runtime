@@ -9,6 +9,7 @@ use std::collections::HashSet;
 #[derive(Clone, Copy, PartialEq)]
 enum Preparation {
     Native,
+    OpenMarket,
     StaticOnly,
     Observed,
 }
@@ -20,6 +21,14 @@ impl HistoricalRuntime<'_> {
         execution_times: Option<&[i64]>,
     ) -> Result<usize, RuntimeError> {
         self.prepare_context_windows_policy(bars, execution_times, Preparation::Native)
+    }
+
+    pub(crate) fn prepare_open_market_windows(
+        &mut self,
+        bars: &[Bar],
+        execution_times: Option<&[i64]>,
+    ) -> Result<usize, RuntimeError> {
+        self.prepare_context_windows_policy(bars, execution_times, Preparation::OpenMarket)
     }
 
     pub(crate) fn prepare_context_windows_without_discovery(
@@ -172,11 +181,17 @@ impl HistoricalRuntime<'_> {
             probe.external_execution = self.external_execution.clone();
             probe.context_windows = windows;
             probe.prepare_external_window(skip)?;
-            probe.static_requests.extend_dataset(0, &bars[skip..]);
-            probe.historical_end = Some(bars.len() - skip);
+            // Count the open chart row when selecting a window, but never
+            // discover historical calls by replaying it as a closed bar.
+            let history =
+                &bars[skip..bars.len() - usize::from(preparation == Preparation::OpenMarket)];
+            probe.static_requests.extend_dataset(0, history);
+            probe.historical_end = Some(history.len());
             probe.last_bar_index = bars.len().checked_sub(skip + 1);
             probe.last_bar_time = bars.last().map(|bar| bar.time);
-            for (offset, bar) in bars[skip..].iter().enumerate() {
+            probe.chart_visible_left_time = bars.get(skip).map(|bar| bar.time);
+            probe.chart_visible_right_time = probe.last_bar_time;
+            for (offset, bar) in history.iter().enumerate() {
                 let result = match execution_times {
                     Some(times) => probe.append_bar_with_execution_time(*bar, times[skip + offset]),
                     None => probe.append_bar(*bar),

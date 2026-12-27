@@ -168,21 +168,7 @@ impl PyRealtimeSession {
         bars: &Bound<'_, PyAny>,
         execution_times: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Py<PyAny>> {
-        if self.seeded {
-            return Err(PyValueError::new_err(
-                "realtime session history has already been seeded",
-            ));
-        }
-        let bars = parse_bars(bars)?;
-        let times = parse_execution_times(execution_times)?;
-        py.detach(|| match times {
-            Some(times) => self
-                .runtime
-                .seed_historical_with_execution_times_without_output(&bars, &times),
-            None => self.runtime.seed_historical_without_output(&bars),
-        })
-        .map_err(|err| PyValueError::new_err(err.message))?;
-        self.seeded = true;
+        self.seed_state(py, bars, execution_times)?;
         runtime_result_view_to_py(py, &self.runtime.result_view())
     }
 
@@ -206,6 +192,46 @@ impl PyRealtimeSession {
                 .runtime
                 .seed_historical_with_execution_times_without_output(&bars, &times),
             None => self.runtime.seed_historical_without_output(&bars),
+        })
+        .map_err(|err| PyValueError::new_err(err.message))?;
+        self.seeded = true;
+        Ok(())
+    }
+
+    /// Load confirmed rows and one open row, returning the live snapshot.
+    /// Pass opening_update=False when joining a bar after its first tick.
+    #[pyo3(signature = (bars, *, execution_times=None, opening_update=None))]
+    fn seed_open(
+        &mut self,
+        py: Python<'_>,
+        bars: &Bound<'_, PyAny>,
+        execution_times: Option<&Bound<'_, PyAny>>,
+        opening_update: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Py<PyAny>> {
+        self.seed_open_state(py, bars, execution_times, opening_update)?;
+        runtime_result_view_to_py(py, &self.runtime.result_view())
+    }
+
+    /// Like seed_open without creating a Python snapshot.
+    #[pyo3(signature = (bars, *, execution_times=None, opening_update=None))]
+    fn seed_open_state(
+        &mut self,
+        py: Python<'_>,
+        bars: &Bound<'_, PyAny>,
+        execution_times: Option<&Bound<'_, PyAny>>,
+        opening_update: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        if self.seeded {
+            return Err(PyValueError::new_err(
+                "realtime session history has already been seeded",
+            ));
+        }
+        let opening = opening_update_flag(opening_update)?.unwrap_or(true);
+        let bars = parse_bars(bars)?;
+        let times = parse_execution_times(execution_times)?;
+        py.detach(|| {
+            self.runtime
+                .seed_open_without_output(&bars, times.as_deref(), opening)
         })
         .map_err(|err| PyValueError::new_err(err.message))?;
         self.seeded = true;

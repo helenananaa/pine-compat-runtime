@@ -553,11 +553,12 @@ impl<'a> HistoricalRuntime<'a> {
             return self.last_bar_index == Some(self.bars);
         }
         match self.current_bar_update_kind {
-            // A known open bar is already the chart endpoint while its
-            // predecessor is still the end of confirmed history.
-            BarUpdateKind::Historical => {
-                self.historical_end.is_none() || self.last_bar_index == Some(self.bars)
-            }
+            // Only the chart may know about a following open bar. Requested
+            // contexts without a chart endpoint use their own dataset length.
+            BarUpdateKind::Historical => self.historical_end.is_none_or(|end| {
+                self.last_bar_index
+                    .map_or(self.bars + 1 == end, |last| last == self.bars)
+            }),
             BarUpdateKind::Forming | BarUpdateKind::Confirmed => true,
         }
     }

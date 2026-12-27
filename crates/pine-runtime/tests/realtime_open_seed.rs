@@ -87,6 +87,46 @@ plot(close)
 }
 
 #[test]
+fn requested_history_uses_its_own_endpoint_on_an_open_chart() {
+    use pine_runtime::{
+        ChartContext, InMemoryRequestDataProvider, RequestEnvironment, RequestKey, RequestTimeframe,
+    };
+    use std::sync::Arc;
+    let program = compile(
+        r#"//@version=6
+indicator("Independent endpoints")
+plot(barstate.islast ? 1 : 0)
+plot(barstate.islastconfirmedhistory ? 1 : 0)
+plot(request.security("B", "1", barstate.islast ? 1 : 0))
+plot(request.security("B", "1", barstate.islastconfirmedhistory ? 1 : 0))
+"#,
+    );
+    let tf = RequestTimeframe::parse("1").unwrap();
+    let mut data = InMemoryRequestDataProvider::new();
+    data.insert(
+        RequestKey::new("B", tf.clone()),
+        vec![bar(0, 20.), bar(1, 21.)],
+    )
+    .unwrap();
+    let env = RequestEnvironment::new(ChartContext::new("A", tf), Arc::new(data));
+    let mut rt = RealtimeRuntime::with_request_environment(&program, env);
+    let first = rt
+        .seed_open(
+            &[bar(0, 10.), bar(1, 11.), bar(2, 12.), bar(3, 13.)],
+            None,
+            true,
+        )
+        .unwrap();
+    let end = rt.update(BarUpdate::confirmed(bar(3, 14.))).unwrap();
+    for result in [first, end] {
+        assert_eq!(values(&result, 0), [0., 0., 0., 1.]);
+        assert_eq!(values(&result, 1), [0., 0., 1., 0.]);
+        assert_eq!(values(&result, 2), [0., 1., 1., 1.]);
+        assert_eq!(values(&result, 3), [0., 1., 1., 1.]);
+    }
+}
+
+#[test]
 fn open_window_counts_the_live_row_and_preserves_clock_offsets() {
     for count in [1, 2, 3, 5] {
         let program = compile(&format!(

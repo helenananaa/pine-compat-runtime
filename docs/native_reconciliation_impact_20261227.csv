@@ -1,0 +1,53 @@
+sha256,baseline_trades,candidate_trades,baseline_orders,candidate_orders,same_fills,sections,incremental,history,forming
+04a40c6e70bf0cb65402dc2c431122782cfc3b1a07e0d388e861fd219eea0d06,200,201,393,394,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+07f01e63bf4b0bf0e15357abb094b636cc201a6d9de63c974a1846e27071641a,20,23,41,47,False,fills plots strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+11bb2340d874c9f0d7f5ee8533afdd849cdbec297b3a28f21bee4896fb25ade6,38,38,79,79,True,strategy.position,True,True,True
+18d097803b2f90dcf6e6034d5fdf79378232d354e7415ce40ba9e203443bb9f3,0,0,1,1,True,plots strategy.alerts strategy.equity strategy.orders strategy.position,True,True,True
+1d68ac87ba4c8b5baa6338b12fd2abfaffda730fd7f48d03fa9e70f433ac1b00,179,83,359,166,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+258c5c2a7d9fcd0a69e6bea4872cb4bf58f2b5371a0258e9fd1e94a2cd2b91ce,42,41,84,82,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+2f745cbc8fd393b38c3a8fe1d8ebf97ebd4c01349c85759a7e65a840ef1ebbfc,18,19,19,20,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+2fe8969856736001d9b16967e15010756f6179f8f94fc81e31ce95c27794b334,205,203,410,406,False,fills plotShapes plots strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+378a28335d5ea4e4b0ef07bbf0a7715d50cd3bbc98eea1cd24efbbc27351dd42,1,5,2,11,False,plots strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+425a371a971bd88fcd57e28046eff32f04fbc9b051bf4f25506f12aa2e142f82,44,43,87,84,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+48293e9025935af16c18a67d82cc269e4a6b5ee9d7956f823b143e063d1afdb4,17,15,34,31,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+4c7da3999b3282aa1ff53c978185ac92bc1a458a0814e41b90eca18ad1f88c67,12,12,25,25,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+4fb5352f5e44f9e4e71174f1cc046925743c64793486823b084d6cb6c70e9606,6,6,7,7,False,plots strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+563d8a695e7cf94b6aeb52665409966c9edd33fdc1833ddf24df58c436ef620a,12,12,25,25,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+5de32b5d7d099232fef89a86d94c4867854b5f66951df7457e490a4364607c17,16,16,33,33,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+5dece5a85ac4c65047850ed34b188acbd1e297e08680e09e05063ea78745da33,0,0,0,0,True,plots,True,True,True
+60bbe9bdb670b3a18357b459ec1368c9ef720d87500705e08f96c951dfd14505,30,30,46,46,True,strategy.equity strategy.position,True,True,True
+61c5f70b005e5fe6894241c9abad63007218eb54a6322d1cc83e628dd6a2721f,11,11,12,12,True,plots,True,True,True
+6cc2a0268db181529b459775707744cbb0d5119e499855f27af988b80898aea2,0,0,1,1,True,plots strategy.alerts strategy.equity strategy.orders strategy.position,True,True,True
+7034df902e407c10df53e96c47dbac8c45e5ed7eb7a14fe7a6c068dd44701239,21,46,42,92,False,bgColors plots strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+77fa127e286bbe33b2d4ccd6732f53ece7fe3637ba1f68cc2b44f86615390840,205,203,410,406,False,fills plotShapes plots strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+82305f51c3f58829711d95d84649fc32c56079132c44984536bac24b8cb7939a,36,35,70,68,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+8831eaba817481aad498fbe9c3d8aedfbf1b7ecf6860b9344705eb97c60cab62,13,13,14,14,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+8b5e252bcd118b58454677169ae678f9d6ca58e900c6e7d69301f1cd4fabc109,42,41,84,82,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+8eab86e0991b839933c7e9f88ea5fd38d78830c905497ed4e2e873b077b3e34b,274,274,343,343,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+911a7e25b5cf96be3a39f14becd8881c4aee9829ff98fd3318cbe133bd445a9d,47,36,44,26,False,fills plots strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+931c33186b907669c4309f282c241a3cc31f451a51c400d069c410e4e7c240ea,9,9,18,18,False,plots strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+9558260431716a5fc61a6415118cd9ea6194e0e848a4be2bd1c16e5910f3b979,0,0,0,0,True,plots,True,True,True
+9c39be0b7f44624682a064dca4c14044ab49dda3f45478116c8f010fe42a0486,11,11,12,12,True,plots,True,True,True
+a1581a7ce508fe7261795f343b941d6b7583d0bf0a1aa8949730adfcb60f15ff,19,18,24,23,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+a19376bcdf5a24e34f5b0a8ba0bb716fe8e0dc4988a6168b04b5a34409c8669a,21,46,42,92,False,bgColors plots strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+a4af1eaff27fa82190ee7471faa98162dacdbd2f66e4fc2798a1ba52c87dcae2,74,78,134,137,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+a85980c46bb9f8ac887a86465f423aaa3cafc759e484838804e86ad505e02c87,71,71,71,71,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+acbe66a851dc17fc31be985fd5921e516b763c279d85ba19ba3c2f3832d9e505,11,11,21,20,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+b2c076d79572a3d68c651b5a7d451c45887b0495f9190682b4c665725126d1cf,8,8,13,13,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+b5ee2a98629de01ef1cfc0961f93931230c382fc4a98eb0f58edb8dd68066a3a,12,12,13,13,False,plotShapes plots strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+bc72135966f5617fcf60caac45a2e2ece7799f721e0849e2b0237c9ded0de665,47,36,44,26,False,alerts fills plotShapes plots strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+c19d713015415958204aa847292cb653e921a0139a33c607a6ad6c71ddb020c2,8,8,17,17,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+c638c8b47f962af30d13ccff8a7ca5371f71423dffca84b94aa617d6aa94a133,17,17,27,27,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+c8bd74d98b15d08181700a79bfe38760a1f6859c7a1815f0cb33421912e77305,13,13,14,14,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+c8f17b7e5503c1cb703db23e58c8908421826ceddba3d48ea17a7a0a9aebd263,22,7,22,7,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+ca07d6cbab03e5988fbfacac6a0fb54fe43427b9dac6a3b1db5c0fa9218b692c,23,23,41,38,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+d3efbc30be7b2ceae656521d36d63960de22dce810d1c4735ec4dfe5577765ab,25,24,43,38,False,lines strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+d4314c6d8c4c582165ce97e18e434ee60f409058ee52b121a740b71a617d0de1,10,11,11,12,False,fills plots strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+db7b14f90eac0e859a2c1ef6d9f8c5ea0e5d4d4e55eafdd2091d56e4586a8160,20,23,41,47,False,fills plots strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+dbe77bbb5e934606247a4382487c1cea57bff079075aa442182423cf449f1cee,8,8,17,17,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+dd87cb06f62d10b296758946a75e21099994433c58acfa91f540232f7a182cb3,8,8,13,13,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+e620e44da333eb04a827e7bad4747d3403aa600e7a6841f7776295bb5b0ab717,17,15,34,31,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+ea0bce6286e1367a3aa806698c01375b67e12737892094ff0bc68e305b9e2576,7,7,15,15,False,strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True
+ed1f9cf35d0b28f906ddc2c4471c04671d5d8794fd4a48e6788a8805be604cb7,12,12,24,25,True,strategy.alerts strategy.equity strategy.orders strategy.position,True,True,True
+f66654289c4199bc62e9bee3b8a59dbc108854341dabae44b9adba5014cf0bc8,0,0,0,0,True,plots,True,True,True
+fa7e3d5924f78bdb84e112ed5b2eae925180789a0d2b8f34b72cf7880ee234fe,5,5,10,10,False,plots strategy.alerts strategy.equity strategy.orders strategy.position strategy.trades,True,True,True

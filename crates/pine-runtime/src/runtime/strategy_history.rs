@@ -68,7 +68,7 @@ mod tests {
 
     #[test]
     fn guarded_stats_read_prior_chart_bars_even_on_the_first_execution() {
-        for version in [5, 6] {
+        for version in [4, 5, 6] {
             let hir = program(&format!(
                 r#"//@version={version}
 strategy("Guarded statistics")

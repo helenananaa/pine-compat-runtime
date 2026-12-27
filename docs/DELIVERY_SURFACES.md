@@ -1,6 +1,6 @@
-# Delivery surfaces for 0.4.1
+# Delivery surfaces for 0.5.0
 
-The stable release uses version `0.4.1` across all surfaces. Official assets
+The stable release uses version `0.5.0` across all surfaces. Official assets
 contain Windows/Linux/macOS Python wheels, manifest and checksums. Rust, CLI and
 WASM remain independently usable from source. See
 [interface acceptance](HOST_INTERFACES_ACCEPTANCE_20261007.md) and
@@ -9,10 +9,15 @@ their original source pins and do not substitute for current release assets.
 
 | Surface | Consumable entry | Version identity | Historical | Incremental | Realtime lifecycle | Host requirements | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Rust | path dependency on `crates/pine-runtime` plus `pine-syntax` / `pine-sema` | `CARGO_PKG_VERSION` = `0.4.1` | `HistoricalRuntime` | per-bar `append_bar` | `RealtimeRuntime` seed/forming/confirm | `host_requirements` | Example: `crates/pine-runtime/examples/embed_runtime.rs` |
-| CLI | `cargo run -p pine-cli --locked --release` → `pine-compat` | `pine-compat --version` | `run` | `run-incremental` | `run-realtime-history`, `run-realtime-forming` | `requirements` | JSON schema 9 results; analysis schema 6 |
-| Python | maturin wheel `pine-compat-runtime==0.4.1` (`pine_compat`) | `pine_compat.__version__` = `0.4.1` | `compile_script` / `run_script` / `Program.run` / `Program.historical_session` | historical `advance` / `fork`, or realtime confirmation | `create_realtime_session` / `Program.realtime_session` | `Program.host_requirements` | Wheel version is PEP 440 `0.4.1` |
-| WASM | `cargo build -p pine-wasm --target wasm32-unknown-unknown` plus `generate_node_bindings` | `packageVersion()` = `0.4.1` | `runScriptCsv` / `Program.runCsv` | `Program.realtimeSession` seed plus `applyForming` / `applyConfirmed` | `RealtimeSession` seed/forming/confirm/replay/correct, request feed, replica | `Program.hostRequirements` | JSON-string boundary; changes schema 4; runtime snapshots schema 9 |
+| Rust | path dependency on `crates/pine-runtime` plus `pine-syntax` / `pine-sema` | `CARGO_PKG_VERSION` = `0.5.0` | `HistoricalRuntime` | per-bar `append_bar` | `RealtimeRuntime` seed/forming/confirm | `host_requirements` | Example: `crates/pine-runtime/examples/embed_runtime.rs` |
+| CLI | `cargo run -p pine-cli --locked --release` → `pine-compat` | `pine-compat --version` | `run` | `run-incremental` | `run-realtime-history`, `run-realtime-forming`, `run-realtime-updates` | `requirements` | JSON schema 9 results, analysis schema 6 |
+| Python | maturin wheel `pine-compat-runtime==0.5.0` (`pine_compat`) | `pine_compat.__version__` = `0.5.0` | `compile_script` / `run_script` / `Program.run` / `Program.historical_session` | historical `advance` / `fork`, or realtime confirmation | `create_realtime_session` / `Program.realtime_session` | `Program.host_requirements` | Wheel version is PEP 440 `0.5.0` |
+| WASM | `cargo build -p pine-wasm --target wasm32-unknown-unknown` plus `generate_node_bindings` | `packageVersion()` = `0.5.0` | `runScriptCsv` / `Program.runCsv` | `Program.realtimeSession` seed plus `applyForming` / `applyConfirmed` | `RealtimeSession` seed/forming/confirm/replay/correct, request feed, replica | `Program.hostRequirements` | JSON-string boundary; changes schema 4; runtime snapshots schema 9 |
+
+All four surfaces accept [strategy properties and an initial live
+row](REALTIME_MODEL.md#choose-the-initial-chart). The CLI
+[observation file](examples/realtime/updates.json) has its own version 1
+input format. The existing session, result and change schemas are unchanged.
 
 Rust and Python provide [external account feedback](EXTERNAL_BROKER_V1.md),
 [fixed history](FIXED_HISTORY_SESSION.md) and
@@ -60,17 +65,19 @@ latest bar, which can differ for scripts that inspect the dataset endpoint.
 - CLI: `pine-compat run tests/fixtures/runtime/macd.pine --bars tests/fixtures/runtime/bars.csv`
 - Python: `docs/examples/python_embed.py`
 - WASM/Node: `docs/examples/wasm_embed.mjs` after generating bindings
+- Realtime combinations across Python, CLI and WASM are covered by
+  [the timing matrix](examples/realtime_matrix.py).
 
 ## Schema and platform matrix
 
 - Analysis JSON schema 6, runtime JSON schema 9, changes schema 4 and
   host-requirements schema 5.
-- Qualified desktop targets for the 0.4.1 wheels include Windows x86-64,
+- Qualified desktop targets for the 0.5.0 wheels include Windows x86-64,
   glibc Linux x86-64 (`manylinux_2_17_x86_64`, manylinux2014), macOS arm64
   and macOS x86-64. They use CPython 3.10+ with the GIL.
   Linux and Windows ARM, musllinux and free-threaded CPython are outside
   the matrix. See [binary releases](RELEASING.md) and the
-  [0.4.1 checks](releases/v0.4.1.md).
+  [0.5.0 checks](releases/v0.5.0.md).
 - Historical 0.3.0rc1 records include both a local Ubuntu 22.04 build
   (`manylinux_2_35_x86_64`) and a manylinux2014 build
   (`manylinux_2_17_x86_64`). Each record applies to its original artifact.

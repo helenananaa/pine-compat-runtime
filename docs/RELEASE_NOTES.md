@@ -1,5 +1,12 @@
 # Release Notes
 
+## 0.5.0
+
+Start a session with a forming row, replay recorded observations from the
+CLI and match chart strategy settings with an independent program handle.
+Check the [upgrade notes](releases/v0.5.0.md) for changes to the initial
+chart endpoint, order prices and fill-triggered calculations.
+
 ## 0.4.1
 
 Historical price fills, reversal sizing, repeated entry IDs, partial exits,

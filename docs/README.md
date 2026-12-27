@@ -5,8 +5,10 @@ gates, and completed phase records. Use the hierarchy below so that an older
 plan is not mistaken for a current compatibility claim.
 
 See the [delivery roadmap](DELIVERY_ROADMAP.md) for current status,
-[0.4.1 release notes](releases/v0.4.1.md) for upgrade guidance and
-[native comparisons](NATIVE_RECONCILIATION_20261227.md) for strategy evidence.
+[0.5.0 release notes](releases/v0.5.0.md) for upgrade guidance and
+[realtime comparisons](qualifications/v0.5.0-realtime.md) for strategy evidence.
+The [replay example](REALTIME_MODEL.md#replaying-recorded-observations)
+shows an order timeline with the chart already open.
 [STREAMING_EXPANSION_ARTIFACTS.json](STREAMING_EXPANSION_ARTIFACTS.json) binds
 the latest retained Windows streaming wheel to its source digest.
 [DELIVERY_ARTIFACTS.json](DELIVERY_ARTIFACTS.json) binds the earlier Windows/Linux

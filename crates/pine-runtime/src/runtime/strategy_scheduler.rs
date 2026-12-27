@@ -747,9 +747,14 @@ impl HistoricalRuntime<'_> {
         for leg in path.legs() {
             let mut mark = leg.from.price;
             let mut filled_on_leg = false;
-            if self.program.strategy_settings.calc_on_order_fills
-                || (leg.index > 0 && self.current_bar_update_kind == crate::BarUpdateKind::Forming)
-            {
+            // An inferred preview follows an opening execution that has
+            // already settled immediate orders. A normal close submitted
+            // there must wait for the first extreme, even with fill passes.
+            let market_observation = match self.current_bar_update_kind {
+                crate::BarUpdateKind::Forming => leg.index > 0,
+                _ => self.program.strategy_settings.calc_on_order_fills,
+            };
+            if market_observation {
                 // The v4 historical broker has a fill opportunity at the
                 // high and low after the open. Orders created by a fill at
                 // the low wait for the next bar's open; the close is the

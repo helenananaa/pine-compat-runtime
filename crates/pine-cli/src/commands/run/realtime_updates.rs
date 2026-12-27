@@ -1,27 +1,58 @@
-//! Replay observations as supplied. No tick, execution clock or price path is inferred.
+//! Replay supplied observations without adding feed events or clocks.
+//! Only an explicit mid-bar chart load can settle orders over an elapsed range.
 use pine_runtime::{Bar, BarUpdate, BarUpdateKind, RealtimeRuntime, RealtimeUpdateContext};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de};
+
+// serde's struct representation also accepts positional arrays. Require
+// named fields, including inside the update list, without losing duplicate
+// field checks or materializing a second JSON tree.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Named<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> de::Visitor<'de> for Named<T> {
+            type Value = Object<T>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON object with named fields")
+            }
+            fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                T::deserialize(de::value::MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+        d.deserialize_map(Named(std::marker::PhantomData))
+    }
+}
+
+fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Trace {
     schema_version: u32,
-    updates: Vec<Observation>,
+    updates: Vec<Object<Observation>>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Observation {
     kind: BarUpdateKind,
-    #[serde(with = "ChartBar")]
-    bar: Bar,
+    bar: Object<ChartBar>,
+    #[serde(default, deserialize_with = "present")]
     execution_time: Option<i64>,
+    #[serde(default, deserialize_with = "present")]
     opening_update: Option<bool>,
 }
 
 #[derive(Deserialize)]
+#[serde(transparent)]
+struct ChartBar(#[serde(with = "BarFields")] Bar);
+
+#[derive(Deserialize)]
 #[serde(remote = "Bar", deny_unknown_fields)]
-struct ChartBar {
+struct BarFields {
     time: i64,
     open: f64,
     high: f64,
@@ -36,7 +67,7 @@ pub(super) fn replay(
     times: Option<&[i64]>,
     json: &str,
 ) -> Result<(), String> {
-    let trace: Trace =
+    let Object(trace): Object<Trace> =
         serde_json::from_str(json).map_err(|err| format!("invalid realtime updates: {err}"))?;
     if trace.schema_version != 1 {
         return Err(format!(
@@ -47,8 +78,8 @@ pub(super) fn replay(
     if trace.updates.is_empty() {
         return Err("realtime updates must contain at least one observation".to_owned());
     }
-    for (index, observation) in trace.updates.into_iter().enumerate() {
-        let bar = observation.bar;
+    for (index, Object(observation)) in trace.updates.into_iter().enumerate() {
+        let Object(ChartBar(bar)) = observation.bar;
         if observation.kind == BarUpdateKind::Historical {
             return Err(format!("updates[{index}] must be forming or confirmed"));
         }
@@ -156,7 +187,22 @@ plot(timenow)
         bad["bar"]["low"] = json!(12);
         let mut repeated = first.clone();
         repeated["openingUpdate"] = json!(true);
+        let mut positional = first.clone();
+        positional["bar"] = json!([10, 10, 10, 10, 10, 1]);
+        let mut null_flag = first.clone();
+        null_flag["openingUpdate"] = json!(null);
         for (data, message) in [
+            (json!([1, [first.clone()]]).to_string(), "object"),
+            (
+                trace(vec![json!(["forming", first["bar"], 11, true])]),
+                "object",
+            ),
+            (trace(vec![positional]), "object"),
+            (trace(vec![null_flag]), "bool"),
+            (
+                r#"{"schemaVersion":1,"schemaVersion":1,"updates":[]}"#.to_owned(),
+                "duplicate",
+            ),
             (trace(vec![]), "at least one"),
             (
                 r#"{"schemaVersion":2,"updates":[]}"#.to_owned(),

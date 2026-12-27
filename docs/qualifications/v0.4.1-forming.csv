@@ -1,0 +1,80 @@
+sha256,classification,prior_sections,candidate_sections,prior_strategy_fields,candidate_strategy_fields,historical_closed,forming_closed,both_modes_unchanged,diagnostic_counts,source_markers
+02b9dcd04cd5ea2990297dd7d216f00f294ed2fa7c745489a58a0bd8492c82ce,existing,labels lines,labels lines,,,0,0,True,,barstate.islast
+03e1d7daf1c496928248228aabb867c5d3663b6dfe60b14286423a5d8a9fe533,newly_runnable,,diagnostics tables,,,10,10,,W_MAGNIFIER_FALLBACK 512/511,barstate.islastconfirmedhistory table.new use_bar_magnifier=true varip
+06e9de04f10b781dfe8747a017a119a0a3461251c7e45d42166eacd2ef9ae160,newly_runnable,,tables,,,6,6,,,barstate.islastconfirmedhistory table.new varip
+074e096f297c76ae13f347eef154a28b4f9cfec52fbdb20511b888b264c62ba9,newly_runnable,,tables,,,0,0,,,barstate.islastconfirmedhistory table.new varip
+0989eafe90c3b702c7f421511a89cfb3291ad5c8d9c7c84d0fa58dda33d183db,existing,tables,tables,,,0,0,False,,barstate.isfirst barstate.islastconfirmedhistory table.new varip
+09db10955ea91e2826d7b8c5e75944eced5af57b4b6daae88f2df6713e6e12d3,existing,tables,tables,,,12,12,False,,barstate.islastconfirmedhistory table.new varip
+0bc888a2c3e013189330e694b068607ff5f50289e1781b040abd0fca5fdc0993,existing,tables,tables,,,0,0,True,,barstate.islastconfirmedhistory table.new varip
+175a50a3e94a4678cf51578eb8f85458df78e7364f89c90f10ad4e2021b1b0bb,existing,tables,tables,,,12,12,True,,barstate.islast table.new
+176f92bc0336e82561ccbbbe54f3cce9a0b8050c7f5c3a242c5aa08f3ce892c9,existing,tables,tables,,,17,17,True,,barstate.islastconfirmedhistory barstate.isrealtime table.new
+1a8f77350f66ed1f149e134f841f12f355adc2e8f5163e1b91d723a30b6bd333,existing,plots,plots,,,26,26,False,,barstate.isrealtime
+23634347ca96ae7ded1a6f62d081783aa782cfebcab442aeb253ad6d9fa41963,existing,tables,tables,,,21,21,False,,barstate.islastconfirmedhistory table.new varip
+26c35a9f1ac22fcb4445f3d5d07f3634739de17fb489ed7667bb7222f07a7640,existing,tables,tables,,,11,11,True,,barstate.isconfirmed barstate.islast barstate.islastconfirmedhistory table.new
+2a84e7cd52ede437d0de10c401b4cae1e77aa68e7306b2162ecda6331d1cd125,existing,labels,labels,,,6,6,True,,barstate.islast
+2c3229a8319b86febbb909322990d269458d94a3020a86365df419b3c18d0e68,existing,tables,tables,,,0,0,False,,barstate.islastconfirmedhistory table.new varip
+2eaee3809e146647d173e00de14770cbb67d48bc262fea7858af9dadc6c4dfeb,existing,labels lines tables,labels lines tables,,,0,0,True,,barstate.isconfirmed barstate.islast barstate.isrealtime table.new
+34712e70abf4e462bcf521984a51bf77edf99151ece7434590b58ad8d0894f78,newly_runnable,,tables,,,10,10,,,barstate.islastconfirmedhistory table.new varip
+3a4df1b126d02d55f64aac002ab08c7a116d9742977d6a83d8c12d635f4eaddc,existing,tables,tables,,,0,0,True,,barstate.islast calc_on_every_tick=true calc_on_order_fills=true table.new
+3e678ba756c8c4bd580b353266c87d032558214fe543f7dcdcfc6eab5cc52a42,existing,strategy,strategy,alerts equity orders position trades,alerts equity orders position,213,213,False,,calc_on_every_tick=true calc_on_order_fills=true
+40a20630403d2fc9b05ce8e2a2f97132ef904b619b60168355d9c5d83990d2a8,existing,plots,plots,,,5,5,True,,barstate.islast
+452c339d162f44b926b182ec80ad9d47674cd624a46da61739fd6ae296bd7970,existing,labels plots,labels,,,0,0,False,,barstate.ishistory barstate.islast barstate.isnew barstate.isrealtime varip
+45458b481b205c93b16d9951714be47b02b57782822cca1cc70c69d697af87aa,existing,diagnostics,diagnostics,,,4,4,True,W_MAGNIFIER_FALLBACK 512/511,calc_on_every_tick=true calc_on_order_fills=true use_bar_magnifier=true
+458288c838f1962d95ddca8b167a5527ecdb22adf47085e4364fb452679e6bdd,existing,labels,labels,,,22,22,True,,barstate.islastconfirmedhistory calc_on_every_tick=true
+4a76cf69cd42f09e19d39128907eda08ab72b89473fe100b7d13e111548453b1,existing,tables,tables,,,6,6,False,,barstate.isconfirmed barstate.isfirst barstate.islastconfirmedhistory table.new
+4a7ba3d475a7e844493ec4954a329703c9c15b7a55ba27cfc079f8dd949fc6b6,existing,tables,tables,,,13,13,True,,barstate.islast table.new
+4c02ab0070186caee76a83ce5cdcf95da9cb339606d5e2cd113e6051f14bbc1c,existing,plots,plots,,,2,2,True,,barstate.islast
+4f2c1bae31b6d014a63f8c6bbc636e3b56ac64469d62278d8c66cb7e6970faf0,existing,labels,labels,,,0,0,False,,barstate.islast table.new
+521292c962fe162547c8190e33958daf6a71a3655ab98447bd625c3d524e782e,existing,diagnostics,diagnostics,,,43,43,False,W_MAGNIFIER_FALLBACK 512/511,use_bar_magnifier=true
+537d501e85e52a414efa8232a2e8cf838b1b791c339f89680588826d375f7bc3,existing,diagnostics,diagnostics,,,0,0,True,W_MAGNIFIER_FALLBACK 512/511,use_bar_magnifier=true
+54ea5d873efd1a9f2a83ccb80f40a262edef28ade49c9b9e1e500caf93c8c10d,newly_runnable,,diagnostics tables,,,10,10,,W_MAGNIFIER_FALLBACK 512/511,barstate.islastconfirmedhistory barstate.isrealtime table.new use_bar_magnifier=true varip
+562b16f31f7df266a8e1e17797e0dafe17fd085bafec37a608efd8bf49e64139,existing,labels,labels,,,4,4,True,,barstate.islastconfirmedhistory
+5cf80647a1c211121936491c7ec04caa4ec135b3ff9ed56b0273bfd970b2c7c1,existing,strategy,strategy,alerts equity orders position trades,alerts equity orders position trades,11,12,False,,calc_on_every_tick=true
+5edeedd88c40749788c426910042736961eda7f1e8d7bc1d91290b543a5a5c11,existing,tables,tables,,,0,0,True,,barstate.isconfirmed barstate.islastconfirmedhistory table.new
+5fefab2acac79ce62260ba76f91d5af33e2fa56564b09416b3f43e9513a91d3b,missing_execution_clock,,,,,71,,,,timenow
+6be3091f984c1fc1925afbaec946388ba542f21573ce2ef3e6f7484ffd58ef14,existing,plots,plots,,,26,26,False,,barstate.isrealtime
+6e44d7e4cde027441d4e09084ccff714b555a29933cb48cadcc424f598cdc3ed,existing,tables,tables,,,23,23,False,,barstate.islastconfirmedhistory table.new
+6ed8752bda2db5448de4de8bd94978ce8f75085b4f4e7f925f0c594a5bff60d8,newly_runnable,,tables,,,0,0,,,barstate.islastconfirmedhistory table.new varip
+720434899ade73e32029369a514c0bb096fd00b19c912091374e234a93cbc1a2,existing,tables,tables,,,0,0,True,,barstate.islast table.new
+72b5d56f0d731e47c72c89d87ba8903fe7f8af0988f91eba3b3a218c1e696366,existing,boxes lines tables,boxes lines tables,,,17,17,True,,barstate.islastconfirmedhistory table.new varip
+743178f4da41fa807b2901567ecc9bc63b753114f9f1590e391189e5d581d615,existing,lines,lines,,,0,0,True,,barstate.islast
+7840b101d1c9206c67c6124d381274f1efe4145c63c48cb437ae8d2729afca24,existing,diagnostics strategy,diagnostics strategy,alerts equity position trades,alerts equity position trades,0,2,False,W_MAGNIFIER_FALLBACK 512/511,barstate.islast calc_on_every_tick=true calc_on_order_fills=true use_bar_magnifier=true
+7acf4a83eb9c4413da08a1395ab377fb20ef0396cb9c675cafe5a855a4690ccd,existing,diagnostics,diagnostics,,,9,9,False,W_MAGNIFIER_FALLBACK 512/511,use_bar_magnifier=true
+7b90144f160aab9554c70d198336f1a61d7b024f4aed659a3cc518a59df0f5dd,existing,diagnostics,diagnostics,,,19,19,False,W_MAGNIFIER_FALLBACK 512/511,use_bar_magnifier=true
+7dbf87ffede6fa39a8db0fcec529f405da45b23ad8b7a9016f4a93acf4843fbc,existing,strategy,strategy,alerts equity orders position trades,alerts equity orders position,493,493,False,,calc_on_every_tick=true
+8013af264e1482d3740596a24641d15f64022df9740e06fbbe20ebb3d6902941,existing,strategy tables,tables,alerts equity orders position trades,,72,72,False,,barstate.islastconfirmedhistory table.new
+84d6ad41f56645faf48bcf0d47257dff3579ca6c28e6304211c052310407db05,existing,tables,tables,,,0,0,True,,barstate.islastconfirmedhistory table.new
+876ecefa4e2668bf4026d6a10dce7fcb039fd1e52bffbb2ff7cb7a5d8452459f,existing,labels,labels,,,4,4,True,,barstate.islastconfirmedhistory
+9067cf750644d5c5c15b9dab5411dfd27cd296a7f95d7f606fa8c43d8f8d2349,existing,diagnostics,diagnostics,,,43,43,False,W_MAGNIFIER_FALLBACK 512/511,use_bar_magnifier=true
+93028e51e4b49214a8faec60c819bda84306854cbfb2a47bf420ab7c4c9fbbf7,existing,tables,tables,,,7,7,True,,barstate.islast table.new
+9314f14ed9cee9978c867191412a6088cb95ac1ffc188598e57cbca4a60eaf31,existing,diagnostics,diagnostics,,,9,9,False,W_MAGNIFIER_FALLBACK 512/511,use_bar_magnifier=true
+97d9a34ab11c580a569191c32dc3d5e7e4e5f5eced175d4719492dbf57a3c484,existing,tables,tables,,,12,12,True,,barstate.islastconfirmedhistory table.new
+9aeab21c267d579553288be7f4f4642e9e7fc3a2783e2ad4184d17006dcdea18,existing,tables,tables,,,0,0,False,,barstate.isconfirmed barstate.islastconfirmedhistory calc_on_every_tick=true calc_on_order_fills=true table.new varip
+9cd9e8ec8ccae822ff0f91f2b281d38308c0b5459cdd1fcd423fe334cca832f3,existing,tables,tables,,,11,11,True,,barstate.islast table.new
+a3020d4610b5548e3b5a3878eedea07ac29310e8b5923b370e4ee853cdf2ffbb,existing,plots strategy,plots strategy,alerts equity orders position trades,alerts equity orders position trades,124,125,False,,barstate.isconfirmed last_bar_index
+a316cdef5237b49d35c7513ed488afdc8c1fc5c523af9b36c772ec13361d6fdb,existing,plots,plots,,,0,0,False,,barstate.isrealtime
+a6e36792cb0cb4e553a53f2dec3fe869c5fc7a79c54ea4134f302a3997a76e61,existing,lines,lines,,,13,13,False,,last_bar_index
+acdf19e258a0c407594cd826aa1f18aa2d0c209e1521c68541922d5b15cc1cd5,existing,tables,tables,,,21,21,False,,barstate.islastconfirmedhistory table.new varip
+ae21968aafe5eb587998a3425a70a1eba78a9a192caa94dd1911db5431698ec0,newly_runnable,,diagnostics tables,,,10,10,,W_MAGNIFIER_FALLBACK 512/511,barstate.islastconfirmedhistory table.new use_bar_magnifier=true varip
+b713ecdb9de2ed2dfce335629c68786e6000553fa3de8d5dd5c5fc863c441e7b,newly_runnable,,tables,,,0,0,,,barstate.islast barstate.islastconfirmedhistory table.new varip
+bcc57dd86afa673ede87c56a212e48821c28f4bc26d6409e9846053c90ba5663,existing,tables,tables,,,13,13,True,,barstate.islast table.new
+c50a6b067a88812881678374f195ef6199e5e093923a35905311dffc61eb473e,existing,plots,plots,,,5,5,True,,barstate.islast
+c59c841d4401369cfd4c84b3da1ab7af1864f60bf8f04bb7178dceb8b2366e55,existing,labels,labels,,,0,0,True,,barstate.islast
+c63727ecd194e2a03f99e110ae32eee0abb080e182bb3ad0b17cb76f62bcdc9c,existing,plots strategy,plots strategy,alerts equity orders position,alerts equity orders position,6,6,False,,calc_on_every_tick=true
+c63d6b5cb69d705565476cd2ffd21ebdc531d96803c9bff1ccde4865c3d78d3e,existing,diagnostics,diagnostics,,,49,49,True,W_MAGNIFIER_FALLBACK 512/511,barstate.ishistory calc_on_order_fills=true use_bar_magnifier=true
+cbf121e3e59be475f503a60963dace6b52b5d75ae97d14790b43c179d5b8d4b2,existing,tables,tables,,,21,21,False,,barstate.islastconfirmedhistory table.new varip
+d12104b93387f035b4860b3336911710a000b83a5d8b571efca8c408ce148116,existing,labels lines,labels lines,,,0,0,True,,barstate.islast
+d3fb2186aa6d71f0aba49b3f87b1e146fa64c3c88b36a739198319cac06d0a23,existing,diagnostics,diagnostics,,,12,12,False,W_MAGNIFIER_FALLBACK 512/511,barstate.isconfirmed barstate.isfirst calc_on_every_tick=true table.new use_bar_magnifier=true
+d4b1430bc2e51b5100c2b3fe3c468604aa4f3a8ef33c897f2bd41a8e1ad3abd6,existing,strategy,strategy,alerts equity orders position trades,alerts equity orders position trades,12,13,False,,calc_on_every_tick=true calc_on_order_fills=true
+ddf638a2af78af3056af42651d8d660d82cb09e641ca77a65c633088cf37558a,existing,strategy,strategy,alerts equity orders position trades,alerts equity orders position trades,27,28,False,,calc_on_every_tick=true
+deedee9139d6caab833372f6b6df9ea48dfffb0ebac60b099d9d50ce32b66063,existing,plots strategy,plots strategy,alerts equity orders position trades,alerts equity orders position trades,5,6,False,,calc_on_every_tick=true
+e01e29c378d56f0db74af02c9b0d3627261163b8a3789064a47b505684614f80,existing,tables,tables,,,11,11,False,,barstate.islast table.new
+e0bf509b6c2f57ca6cf94dd57aeafa6a1a81c8be5b9c9e957d012aea11025a3a,existing,tables,tables,,,10,10,True,,barstate.islast table.new
+e552edd5981df7653bb5237e86c40fdc09451d055c8941c6a9f17ae33a89b241,newly_runnable,,tables,,,0,0,,,barstate.islast barstate.islastconfirmedhistory table.new varip
+eaf1b76cbdc8152f2cb22ffc38e89c2f1135fb36683deed02c7f311be52672e5,existing,diagnostics,diagnostics,,,4,4,True,W_MAGNIFIER_FALLBACK 512/511,calc_on_every_tick=true calc_on_order_fills=true use_bar_magnifier=true
+ef656a6da03a7f057d7cb505c64ca9ea5aed9e77270be65d7c94e5b2b1d8dc24,existing,diagnostics,diagnostics,,,259,259,True,W_MAGNIFIER_FALLBACK 512/511,use_bar_magnifier=true
+f16ece396e00b9827b105ddc48761b89af58f4ee01b1afd31747b5265a0953f8,existing,strategy,strategy,alerts equity orders position trades,alerts equity orders position trades,27,28,False,,calc_on_every_tick=true
+f37e4a7026d6dfddab4102d42c6ce2ed77b430296b432bc5695666ad9d67a342,existing,labels,labels,,,2,2,True,,barstate.ishistory
+f626da2bca923b6aad64907ab88201f3a5d93baf76508e36517e3b7b4770752e,existing,boxes lines,boxes lines,,,0,0,True,,barstate.isfirst barstate.islast
+fe1714086b1476556f5fbd601a63d8d6a91b41bbdbb67ddc3a029b84bd78f467,existing,tables,tables,,,0,0,True,,barstate.islastconfirmedhistory table.new
+ffd5a4706db0bc128cbc91cbe2732dec4aee127291a42561cb8e0ece79973f8c,existing,tables,tables,,,16,16,False,,barstate.islastconfirmedhistory table.new varip

@@ -4,7 +4,9 @@ This directory contains current runtime contracts, active roadmaps, design
 gates, and completed phase records. Use the hierarchy below so that an older
 plan is not mistaken for a current compatibility claim.
 
-Current delivery status has one entry point: [DELIVERY_ROADMAP.md](DELIVERY_ROADMAP.md).
+See the [delivery roadmap](DELIVERY_ROADMAP.md) for current status,
+[0.4.1 release notes](releases/v0.4.1.md) for upgrade guidance and
+[native comparisons](NATIVE_RECONCILIATION_20261227.md) for strategy evidence.
 [STREAMING_EXPANSION_ARTIFACTS.json](STREAMING_EXPANSION_ARTIFACTS.json) binds
 the latest retained Windows streaming wheel to its source digest.
 [DELIVERY_ARTIFACTS.json](DELIVERY_ARTIFACTS.json) binds the earlier Windows/Linux

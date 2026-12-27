@@ -23,6 +23,19 @@ class CandidateCliTests(unittest.TestCase):
             if a.get('executable') and a.get('target', {}).get('name') == 'pine-compat'
         ))
 
+    def test_realtime_replay_example(self):
+        example = ROOT / 'docs/examples/realtime'
+        output = subprocess.check_output([
+            str(self.binary), 'run-realtime-updates', str(example / 'orders.pine'),
+            '--bars', str(example / 'history.csv'),
+            '--execution-times', str(example / 'clocks.txt'),
+            '--updates', str(example / 'updates.json'),
+            '--strategy-properties', str(example / 'properties.json'),
+        ], cwd=ROOT)
+        result = json.loads(output)
+        self.assertEqual([o['price'] for o in result['strategy']['orders']], [100, 106, 108])
+        self.assertEqual([p['values'][-1] for p in result['plots']], [4, 2, 1, 180000])
+
     def test_nested_calls_fit_the_cli_stack_in_each_execution_mode(self):
         # Run the actual binary: the Rust test harness gives workers a
         # different stack from the Windows executable's main thread.

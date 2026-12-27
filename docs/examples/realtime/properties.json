@@ -1,0 +1,6 @@
+{
+  "initialCapital": 100000,
+  "calcOnEveryTick": true,
+  "calcOnOrderFills": true,
+  "processOrdersOnClose": false
+}

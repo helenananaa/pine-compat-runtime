@@ -381,34 +381,32 @@ program.free();
 // A carried market entry buys at the elapsed open. Its immediate close
 // settles at the observed price. Pine sees the settlement on the next tick.
 {
-  const code = `//@version=6
-strategy("Attach")
-varip int passes = 0
-if barstate.islastconfirmedhistory
-    strategy.entry("A", strategy.long, qty=1)
-if barstate.isrealtime
-    passes += 1
-    if passes == 1
-        strategy.close("A", immediately=true)
-plot(passes)
-plot(strategy.position_size)
-plot(strategy.closedtrades)`;
-  const base = pine.compileScript(code);
-  const program = base.withStrategyProperties('{"calcOnEveryTick":true,"calcOnOrderFills":true}');
+  const read = name => require('node:fs').readFileSync(
+    path.join(__dirname, '../../docs/examples/realtime', name), 'utf8');
+  const base = pine.compileScript(read('orders.pine'));
+  const program = base.withStrategyProperties(read('properties.json'));
   const rt = program.realtimeSession();
-  const csv = 'time,open,high,low,close,volume\n0,100,100,100,100,1\n1,100,120,94,106,1\n';
-  const first = JSON.parse(rt.seedOpen(csv, '{"openingUpdate":false}'));
-  assert.deepEqual(first.plots.map(p => p.values.at(-1)), [1,1,0]);
+  const [start, ...rest] = JSON.parse(read('updates.json')).updates;
+  const columns = ['time', 'open', 'high', 'low', 'close', 'volume'];
+  const csv = read('history.csv').trimEnd() + '\n' + columns.map(k => start.bar[k]).join(',');
+  const executionTimes = read('clocks.txt').trim().split(/\s+/).map(Number);
+  executionTimes.push(start.executionTime);
+  const first = JSON.parse(rt.seedOpen(csv, JSON.stringify({
+    openingUpdate: start.openingUpdate, executionTimes,
+  })));
+  const sample = result => result.plots.map(p => p.values.at(-1));
+  assert.deepEqual(sample(first), [1,1,0,145000]);
   assert.equal(first.strategy.trades[0].entryPrice, 100);
   assert.equal(first.strategy.trades[0].exitPrice, 106);
   const replica = rt.replica();
-  const tick = JSON.stringify({time:1, open:100, high:120, low:94, close:106, volume:1});
-  replica.apply(rt.applyForming(tick));
-  assert.equal(replica.result(), rt.result());
-  assert.deepEqual(JSON.parse(rt.result()).plots.map(p => p.values.at(-1)), [2,0,1]);
-  replica.apply(rt.applyConfirmed(tick));
-  assert.equal(replica.result(), rt.result());
-  assert.deepEqual(JSON.parse(rt.result()).plots.map(p => p.values.at(-1)), [3,0,1]);
+  const expected = [[2,0,1,148000], [3,2,1,151000], [4,2,1,180000]];
+  for (const [i, {kind, bar, executionTime}] of rest.entries()) {
+    const method = kind === 'forming' ? 'applyFormingWithContext' : 'applyConfirmedWithContext';
+    replica.apply(rt[method](JSON.stringify(bar), JSON.stringify({executionTime})));
+    assert.equal(replica.result(), rt.result());
+    assert.deepEqual(sample(JSON.parse(rt.result())), expected[i]);
+  }
+  assert.deepEqual(JSON.parse(rt.result()).strategy.orders.map(o => o.price), [100,106,108]);
   replica.free(); rt.free(); program.free(); base.free();
 }
 

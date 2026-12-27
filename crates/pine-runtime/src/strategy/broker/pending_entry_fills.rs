@@ -238,7 +238,7 @@ impl BrokerState {
                 let before = self.public_fill_event_count();
                 // When both stops trigger on one observation, a winning
                 // entry must not cancel the already-triggered exit.
-                let stop = if pending.stop_cover > 0.0 {
+                let stop = if pending.is_reversal_stop() {
                     self.triggered_reversal_stop(
                         &pending,
                         None,
@@ -376,16 +376,9 @@ impl BrokerState {
             pending.target_trade_key,
             filled_qty,
         );
-        let ids = self.order_book.entries_mut().release_stop_cover(
-            prior,
-            (prior - self.position_size).abs().min(filled_qty),
-            self.quantity_rules,
-        );
-        for id in &ids {
-            self.redistribute_exit_quantity(id);
-        }
+        self.release_reversal_cover(prior, filled_qty);
         if self.position_size == 0.0 {
-            // Stop cover only identifies orders whose size changed. Other
+            // Reversal cover only identifies orders whose size changed. Other
             // working entries can also own exits across a return to flat.
             self.order_book.retain_exits_for_pending_entries(None, &[]);
         } else if self.close_entries_rule == pine_ir::StrategyCloseEntriesRule::Any
@@ -1027,9 +1020,9 @@ impl BrokerState {
             qty: filled_qty,
             metadata: pending_entry.metadata,
         };
-        let filled = if opposite && pending_entry.placed_flat && filled_qty > 0.0 {
-            // A limit or stop submitted while flat contains no reversal quantity.
-            // A different entry can fill first while this order is resting.
+        let filled = if opposite && pending_entry.net_submitted_quantity && filled_qty > 0.0 {
+            // No remaining cover. A different entry may have filled
+            // while this order was resting.
             self.apply_order_netting_with_exit_policy(
                 fill.id,
                 -self.position_size.signum() * filled_qty,

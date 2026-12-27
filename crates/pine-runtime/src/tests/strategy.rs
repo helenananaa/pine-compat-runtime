@@ -12570,6 +12570,73 @@ if bar_index == 1
 }
 
 #[test]
+fn a_separate_close_preserves_the_size_of_a_resting_reversal() {
+    for (side, reverse, price, expected) in [
+        ("short", "long", "stop=11", 7.),
+        ("short", "long", "limit=9", 7.),
+        ("short", "long", "stop=11, limit=11.5", 7.),
+        ("long", "short", "stop=9", -7.),
+        ("long", "short", "limit=11", -7.),
+        ("long", "short", "stop=9, limit=8.5", -7.),
+    ] {
+        for (close, remaining) in [
+            ("strategy.close(\"A\")", 0.),
+            ("strategy.close(\"A\", qty=2)", 2.),
+        ] {
+            let s = run_fill_path_fixture(
+                "resting-reversal.pine",
+                &format!(
+                    r#"//@version=5
+strategy("resting reversal")
+if bar_index == 0
+    strategy.entry("A", strategy.{side}, qty=4)
+if bar_index == 1
+    strategy.entry("B", strategy.{reverse}, qty=3, {price})
+    {close}
+"#
+                ),
+                &[bar(10.), bar(10.), bar(10.), bar_ohlc(10., 12., 8., 10.)],
+            );
+            let sign = f64::signum(expected);
+            assert_eq!(
+                s.position.last().unwrap().size,
+                expected - sign * remaining,
+                "{side} {price} {close}"
+            );
+            assert_eq!(s.trades[0].qty, -sign * (4. - remaining));
+            if remaining > 0. {
+                assert_eq!(s.trades[1].qty, -sign * remaining);
+                assert_eq!(s.trades[1].exit_bar_index, 3);
+                assert_eq!(s.trades[1].exit_id, "B");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_reversal_does_not_grow_when_a_new_trade_opens_after_the_close() {
+    let s = run_fill_path_fixture(
+        "reversal-reentry.pine",
+        r#"//@version=5
+strategy("resting reversal and reentry")
+if bar_index == 0
+    strategy.entry("First", strategy.long, qty=2)
+if bar_index == 1
+    strategy.entry("Reverse", strategy.short, qty=1, stop=9, limit=8.5)
+    strategy.close("First")
+if bar_index == 2
+    strategy.entry("Second", strategy.long, qty=1)
+"#,
+        &[bar(10.), bar(10.), bar(10.), bar(10.), bar(9.)],
+    );
+    assert_eq!(s.trades.len(), 2);
+    assert_eq!(s.trades[1].id, "Second");
+    assert_eq!(s.trades[1].exit_id, "Reverse");
+    assert_eq!(s.orders.last().unwrap().qty, 3.);
+    assert_eq!(s.position.last().unwrap().size, -2.);
+}
+
+#[test]
 fn flattening_order_preserves_another_resting_orders_bracket() {
     let strategy = run_fill_path_fixture(
         "two-sell-orders.pine",

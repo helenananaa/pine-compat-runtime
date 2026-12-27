@@ -33,9 +33,9 @@ pub(super) struct PendingEntry {
     pub(super) direction: PendingEntryDirection,
     pub(super) kind: PendingEntryKind,
     pub(super) quantity: f64,
-    // Portion of a stop reversal originally intended to close the old side.
-    pub(super) stop_cover: f64,
-    pub(super) placed_flat: bool,
+    // Portion of a resting reversal originally intended to close the old side.
+    pub(super) reversal_cover: f64,
+    pub(super) net_submitted_quantity: bool,
     pub(super) same_bar_percent_of_equity: Option<f64>,
     pub(super) created_bar_index: usize,
     pub(super) metadata: StrategyOrderMetadata,
@@ -43,6 +43,10 @@ pub(super) struct PendingEntry {
 }
 
 impl PendingEntry {
+    pub(super) fn is_reversal_stop(&self) -> bool {
+        self.reversal_cover > 0.0 && matches!(self.kind, PendingEntryKind::Stop { .. })
+    }
+
     #[allow(dead_code)]
     pub(super) fn trade_direction(&self) -> TradeDirection {
         match self.direction {
@@ -155,16 +159,16 @@ impl PendingEntryBook {
         Some((first.direction, size))
     }
 
-    pub(super) fn set_stop_cover(&mut self, id: &str, size: f64) {
+    pub(super) fn set_reversal_cover(&mut self, id: &str, size: f64) {
         if let Some(pending) = self.entries.iter_mut().find(|p| p.id == id) {
-            pending.stop_cover = size;
+            pending.reversal_cover = size;
         }
     }
 
     // A resting reversal keeps its transaction size when an exit gets
     // there first. Only the part still covering the old side can move
     // into the quantity to open. Replacement resets both components.
-    pub(super) fn release_stop_cover(
+    pub(super) fn release_reversal_cover(
         &mut self,
         prior: f64,
         closed: f64,
@@ -172,10 +176,13 @@ impl PendingEntryBook {
     ) -> std::collections::HashSet<String> {
         let mut ids = std::collections::HashSet::new();
         for entry in &mut self.entries {
-            if entry.stop_cover > 0.0 && entry.trade_direction().signed_quantity(prior) < 0.0 {
-                let released = closed.min(entry.stop_cover);
-                entry.stop_cover = rules.remaining(entry.stop_cover, released);
+            if entry.reversal_cover > 0.0 && entry.trade_direction().signed_quantity(prior) < 0.0 {
+                let released = closed.min(entry.reversal_cover);
+                entry.reversal_cover = rules.remaining(entry.reversal_cover, released);
                 entry.quantity += released;
+                // Once the covered side is gone, a new position must not
+                // add a second reversal to the same transaction.
+                entry.net_submitted_quantity = entry.reversal_cover == 0.0;
                 ids.insert(entry.id.clone());
             }
         }
@@ -1051,8 +1058,8 @@ impl PendingEntryBook {
             direction: placement.direction,
             kind: placement.kind,
             quantity: placement.quantity,
-            stop_cover: 0.0,
-            placed_flat,
+            reversal_cover: 0.0,
+            net_submitted_quantity: placed_flat,
             same_bar_percent_of_equity: None,
             created_bar_index: placement.created_bar_index,
             metadata: placement.metadata,

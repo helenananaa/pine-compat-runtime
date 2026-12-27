@@ -137,6 +137,7 @@ impl BrokerState {
         fill_price: f64,
     ) {
         for pending in pending_closes {
+            let prior = self.position_size;
             self.with_next_close_metadata(pending.metadata, |broker| match pending.kind {
                 PendingCloseKind::Close { id } => match pending.quantity {
                     PendingCloseQuantity::Full => {
@@ -153,6 +154,21 @@ impl BrokerState {
                     broker.close_all_position(bar_index, time, fill_price);
                 }
             });
+            self.release_reversal_cover(prior, prior.abs());
+        }
+    }
+
+    pub(super) fn release_reversal_cover(&mut self, prior: f64, max_closed: f64) {
+        let closed = (prior - self.position_size).abs().min(max_closed);
+        if closed > 0.0 {
+            let ids = self.order_book.entries_mut().release_reversal_cover(
+                prior,
+                closed,
+                self.quantity_rules,
+            );
+            for id in &ids {
+                self.redistribute_exit_quantity(id);
+            }
         }
     }
 
@@ -276,7 +292,7 @@ impl BrokerState {
                 allocation.trade_key,
                 ClosedTradeFill {
                     entry_id: allocation.entry_id.clone(),
-                    exit_id: allocation.entry_id.clone(),
+                    exit_id: filling_entry_id.unwrap_or(&allocation.entry_id).to_owned(),
                     entry_fill: AllocatedEntryFill {
                         extrema: allocation.extrema,
                         entry_price: allocation.entry_price,

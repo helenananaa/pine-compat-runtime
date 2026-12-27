@@ -459,15 +459,18 @@ impl BrokerState {
         if !realtime
             && self.position_size != 0.0
             && candidates.len() > 1
-            && self.order_book.entries().iter().any(|p| p.stop_cover > 0.0)
+            && self
+                .order_book
+                .entries()
+                .iter()
+                .any(|p| p.is_reversal_stop())
         {
             sort_candidate_slots(&mut candidates, |candidate| {
                 let level = match candidate.event_kind {
                     BrokerCandidateEvent::EntryOrOrderFill => {
-                        let entry =
-                            self.order_book.entries().iter().find(|p| {
-                                p.key == candidate.stable_order_key && p.stop_cover > 0.0
-                            })?;
+                        let entry = self.order_book.entries().iter().find(|p| {
+                            p.key == candidate.stable_order_key && p.is_reversal_stop()
+                        })?;
                         let PendingEntryKind::Stop { price } = entry.kind else {
                             return None;
                         };

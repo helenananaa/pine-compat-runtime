@@ -15607,6 +15607,80 @@ if bar_index==0
 }
 
 #[test]
+fn attached_marketable_limits_use_the_open_when_new_lots_fill_in_a_gap() {
+    for command in ["entry", "order"] {
+        let strategy = run_fill_path_fixture(
+            "attached-at-open.pine",
+            &format!(
+                r#"//@version=5
+strategy("attached at open", pyramiding=5)
+if bar_index == 0
+    strategy.{command}("A", strategy.long, qty=1, limit=13)
+    strategy.exit("X", "A", limit=11.6)
+"#
+            ),
+            &[bar(12.34), bar_ohlc(12.35, 12.88, 12., 12.88)],
+        );
+        assert_eq!(strategy.trades.len(), 1);
+        assert_eq!(strategy.trades[0].entry_price, 12.35);
+        assert_eq!(strategy.trades[0].exit_price, 12.35);
+    }
+}
+
+#[test]
+fn fifo_tick_brackets_follow_the_source_lots_after_reusing_an_id() {
+    let strategy = run_fill_path_fixture(
+        "reused-lot.pine",
+        r#"//@version=5
+strategy("reused lot", pyramiding=5)
+if bar_index==0
+    strategy.entry("A", strategy.long, qty=2)
+if bar_index==1
+    strategy.entry("B", strategy.long, qty=3)
+if bar_index==2 or bar_index==3
+    strategy.entry("C", strategy.long, qty=4)
+if bar_index>=2
+    strategy.exit("XC", "C", profit=36, loss=120)
+    strategy.exit("XA", "A", profit=36, loss=120)
+    strategy.exit("XB", "B", profit=36, loss=120)
+"#,
+        &[
+            bar(12.30),
+            bar(12.22),
+            bar(12.1),
+            bar_ohlc(11.78, 12.24, 11.70, 11.77),
+            bar_ohlc(11.77, 12.11, 11.68, 11.92),
+            bar_ohlc(11.96, 12.94, 11.95, 12.54),
+        ],
+    );
+    // The first XC closes A and part of B in the public trade list.
+    // The second C must use 11.77, while A retains its own 12.22 basis.
+    let exits: Vec<_> = strategy
+        .trades
+        .iter()
+        .map(|t| {
+            (
+                t.exit_id.as_str(),
+                (t.exit_price * 100.).round() as i64,
+                t.qty,
+            )
+        })
+        .collect();
+    assert_eq!(
+        exits,
+        [
+            ("XC", 1214, 2.),
+            ("XC", 1214, 2.),
+            ("XC", 1213, 1.),
+            ("XC", 1213, 3.),
+            ("XB", 1246, 1.),
+            ("XB", 1246, 2.),
+            ("XA", 1258, 2.),
+        ]
+    );
+}
+
+#[test]
 fn repeated_entry_at_close_extends_a_marketable_limit_but_not_a_triggered_stop() {
     for (leg, closed, remaining) in [
         ("limit=1", vec![1., 2., 8., 4., 16.], 0.),

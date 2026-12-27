@@ -3,7 +3,7 @@ use super::{
     candidates::{BrokerCandidate, BrokerCandidateEvent},
     fill_apply::NettingOrigin,
     pending_entries::{PendingEntry, PendingEntryDirection, PendingEntryKind},
-    pending_exits::{PendingExitTrigger, PendingTrailingState},
+    pending_exits::{PendingExitQuantity, PendingExitTrigger, PendingTrailingState},
     types::{EntryFill, EntryPyramidingMode, InternalOrderKey, OcaMember, OcaPeerEffects},
 };
 use crate::runtime::strategy_path::{HistoricalPathKind, MagnifierHostGap, PathLeg};
@@ -107,7 +107,17 @@ impl BrokerState {
         let winner = self
             .collect_gap_candidates(tick.bar_index, gap, self.event_generation)
             .into_iter()
-            .filter(|candidate| candidate.eligible_at_mark(tick.mark, cutoff))
+            .filter(|candidate| {
+                // Binding a previously submitted bracket to a new lot
+                // allocates a fresh queue slot. It can still fill at this
+                // open, unlike an order placed by a fill recalculation.
+                candidate.eligible_at_mark(tick.mark, cutoff)
+                    || self.order_book.exits().iter().any(|exit| {
+                        exit.key == candidate.stable_order_key
+                            && exit.last_update_bar_index < tick.bar_index
+                            && matches!(exit.quantity, PendingExitQuantity::FullLot { .. })
+                    })
+            })
             .find(|candidate| candidate.observed_generation == self.event_generation)?;
         // A zero-offset stop already at the previous close can fill before
         // the opening market batch. A trail newly activated or ratcheted
